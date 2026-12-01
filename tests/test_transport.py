@@ -112,6 +112,27 @@ def test_invalid_json_is_rejected(monkeypatch):
         transport.request("GET", "/indexes")
 
 
+def test_request_lines_sends_and_decodes_json_lines(monkeypatch):
+    """Each item is one request line and each response line is one result."""
+    transport, opener = _transport(monkeypatch, b'{"success":true}\n\n{"success":false}\n')
+
+    results = transport.request_lines("POST", "/import", [{"id": "a"}, {"id": "b"}])
+
+    assert results == [{"success": True}, {"success": False}]
+    request = opener.requests[0]
+    assert request.data == b'{"id": "a"}\n{"id": "b"}'
+    assert request.headers["Content-type"] == "text/plain"
+    assert request.headers["Authorization"] == "Bearer secret"
+
+
+def test_request_lines_rejects_an_invalid_line(monkeypatch):
+    """One undecodable line fails the whole response."""
+    transport, _ = _transport(monkeypatch, b'{"success":true}\nnot json\n')
+
+    with pytest.raises(TransportError, match="invalid JSON Lines"):
+        transport.request_lines("POST", "/import", [{"id": "a"}])
+
+
 @pytest.mark.parametrize(
     "url",
     [
