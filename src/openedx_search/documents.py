@@ -118,7 +118,7 @@ def _validate_field(
     if value is None:
         raise DocumentError(f"field {field.name!r} cannot be null")
     if field.type is FieldType.OBJECT:
-        _validate_object_value(by_name, field, value)
+        _validate_object_value(by_name, field, value, inside_array=inside_array)
         return
     if field.array and not inside_array:
         for element in _as_array(field, value):
@@ -131,8 +131,13 @@ def _validate_object_value(
     by_name: dict[str, Field],
     field: Field,
     value: Any,
+    *,
+    inside_array: bool,
 ) -> None:
-    """Validate an object, or an object array, and descend into its children."""
+    """Validate an object, an object array, or one object per parent element."""
+    if inside_array and isinstance(value, Mapping):
+        _validate_object(by_name, value, prefix=f"{field.name}.")
+        return
     if field.array:
         for element in _as_array(field, value):
             if not isinstance(element, Mapping):

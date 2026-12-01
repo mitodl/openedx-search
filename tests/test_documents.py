@@ -28,6 +28,16 @@ SCHEMA = IndexSchema(
     ),
 )
 
+NESTED_ARRAY_SCHEMA = IndexSchema(
+    name="nested_arrays",
+    fields=(
+        Field("id", FieldType.STRING, required=True),
+        Field("a", FieldType.OBJECT, array=True, required=True),
+        Field("a.b", FieldType.OBJECT, array=True),
+        Field("a.b.c", FieldType.STRING, array=True),
+    ),
+)
+
 
 def _document(**overrides: Any) -> dict[str, Any]:
     """Build a valid document, with overrides for one test."""
@@ -209,18 +219,13 @@ def test_object_array_elements_are_objects():
 
 
 def test_object_array_inside_an_object_array():
-    """An object array nested in an object array is iterated, not a single object."""
-    schema = IndexSchema(
-        name="nested_arrays",
-        fields=(
-            Field("id", FieldType.STRING, required=True),
-            Field("a", FieldType.OBJECT, array=True, required=True),
-            Field("a.b", FieldType.OBJECT, array=True),
-            Field("a.b.c", FieldType.STRING, array=True),
-        ),
-    )
+    """An object array nested in an object array is iterated."""
+    validate_document(NESTED_ARRAY_SCHEMA, {"id": "x", "a": [{"b": [{"c": "v"}]}]})
 
-    validate_document(schema, {"id": "x", "a": [{"b": [{"c": "v"}]}]})
+
+def test_single_object_inside_an_object_array():
+    """A child object can be one object per parent element."""
+    validate_document(NESTED_ARRAY_SCHEMA, {"id": "x", "a": [{"b": {"c": "v"}}]})
 
 
 def test_object_array_children_are_scalars_per_element():
