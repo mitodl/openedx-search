@@ -16,6 +16,14 @@ from .schema import Field, FieldType, IndexSchema, validate_document_id
 
 __all__ = ["DocumentError", "validate_document", "validate_documents"]
 
+# Signed ranges of the declared integer types. A Python int is unbounded, but
+# the engines narrow or reject out-of-range values differently, so the library
+# rejects them before either engine sees them.
+_INTEGER_RANGES: dict[FieldType, tuple[int, int]] = {
+    FieldType.INT32: (-(2**31), 2**31 - 1),
+    FieldType.INT64: (-(2**63), 2**63 - 1),
+}
+
 
 class DocumentError(ValueError):
     """A document does not match its schema."""
@@ -144,11 +152,16 @@ def _as_array(field: Field, value: Any) -> Sequence[Any]:
 
 
 def _validate_scalar(field: Field, value: Any) -> None:
-    """Validate one value against the field's base type."""
+    """Validate one value against the field's base type and integer range."""
     if value is None:
         raise DocumentError(f"field {field.name!r} cannot be null")
     if not _matches_type(field.type, value):
         raise DocumentError(f"field {field.name!r} must be {_type_name(field.type)}")
+    integer_range = _INTEGER_RANGES.get(field.type)
+    if integer_range is not None and not integer_range[0] <= value <= integer_range[1]:
+        raise DocumentError(
+            f"field {field.name!r} must be between {integer_range[0]} and {integer_range[1]}"
+        )
 
 
 def _matches_type(field_type: FieldType, value: Any) -> bool:

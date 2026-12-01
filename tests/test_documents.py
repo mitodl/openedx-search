@@ -14,6 +14,7 @@ SCHEMA = IndexSchema(
         Field("id", FieldType.STRING, required=True),
         Field("title", FieldType.STRING, required=True),
         Field("count", FieldType.INT32),
+        Field("big", FieldType.INT64),
         Field("rating", FieldType.FLOAT),
         Field("active", FieldType.BOOL),
         Field("created", FieldType.DATETIME, required=True),
@@ -138,6 +139,26 @@ def test_boolean_is_not_an_integer():
     """A bool is not a valid int32."""
     with pytest.raises(DocumentError, match="must be an integer"):
         validate_document(SCHEMA, _document(count=True))
+
+
+def test_int32_range_is_enforced():
+    """An int32 is bounded on both sides."""
+    validate_document(SCHEMA, _document(count=2**31 - 1))
+    validate_document(SCHEMA, _document(count=-(2**31)))
+
+    for value in (2**31, -(2**31) - 1):
+        with pytest.raises(DocumentError, match="between -2147483648 and 2147483647"):
+            validate_document(SCHEMA, _document(count=value))
+
+
+def test_int64_range_is_enforced():
+    """An int64 is bounded on both sides."""
+    validate_document(SCHEMA, _document(big=2**63 - 1))
+    validate_document(SCHEMA, _document(big=-(2**63)))
+
+    for value in (2**63, -(2**63) - 1):
+        with pytest.raises(DocumentError, match="between -9223372036854775808 and 9223372036854775807"):
+            validate_document(SCHEMA, _document(big=value))
 
 
 def test_float_field_rejects_a_string():
