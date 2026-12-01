@@ -15,6 +15,9 @@ class OpenEdxSearchConfig(AppConfig):
         # Imported here so the app module stays free of engine code until the
         # settings are loaded, and so a consumer cannot import an adapter by
         # accident through this module.
-        from .meilisearch import register  # pylint: disable=import-outside-toplevel
+        # pylint: disable=import-outside-toplevel
+        from .meilisearch import register as register_meilisearch
+        from .typesense import register as register_typesense
 
-        register()
+        register_meilisearch()
+        register_typesense()
