@@ -176,9 +176,12 @@ absent.
 
 The second is ``Adapter.validate_schema()``, which covers what the first cannot:
 capabilities the neutral model allows but this particular adapter cannot
-represent. Every adapter implements it. It is a no-op for Meilisearch and
-Typesense, and the hook for an adapter with a narrower feature set, which raises
-``UnsupportedSchema`` naming the parts it cannot represent.
+represent. Every adapter implements it. It is a no-op for Meilisearch, and the
+hook for an adapter with a narrower feature set, which raises
+``UnsupportedSchema`` naming the parts it cannot represent. Typesense uses it for
+two limits: it ranks ``query_by_weights`` into 16 levels, so a 17th searchable
+field would lose its declared order, and its adapter reserves the names of the
+hidden filter fields described with filters in "Consumers use a small API".
 
 ``register_use_case()`` does not call ``validate_schema()``; it validates the
 registration object and its index ownership only, so the registry never reads
@@ -385,6 +388,14 @@ OR. Negation, ranges and field-to-field comparisons are out of scope until a
 consumer needs one; adding it extends ``FilterTerm`` rather than the expression
 shape.
 
+Typesense's ``:=`` does not compare strings exactly: it compares tokenized
+values, so case, punctuation and accents are ignored (``ab`` matches ``a-b``
+and ``AB``). Its adapter writes a hidden ``<field>__exact`` companion holding
+the SHA-256 digest of each value of a filterable string field, and renders
+string filters against the digests. ``id`` is compared exactly and is filtered
+directly. The Typesense adapter refuses a filter on a field that is neither
+``id`` nor declared ``filterable``, which Meilisearch rejects at the engine.
+
 ``mint_credential`` takes a ``CredentialScope`` of tenant filters and a
 positive ``expires_in`` lifetime as a ``timedelta``, and returns a
 ``SearchCredential``. It is derived locally (Meilisearch tenant tokens,
@@ -393,6 +404,10 @@ converts ``expires_in`` to the engine's absolute expiry (Typesense's Unix
 timestamp, Meilisearch's expiry date). For Typesense the key embeds ``query_by``
 and ``query_by_weights`` from the schema, and deliberately not ``sort_by``:
 embedded parameters cannot be overridden, and the sort is a per-query choice.
+A Typesense scoped key cannot name a collection, and one ``search_api_key``
+serves every use case on a backend, so every document also carries a hidden
+``__index`` digest of its logical index and every key filters on it. A key
+minted for one index finds nothing in another.
 
 ``SearchCredential`` carries ``url``, ``index_name`` and ``api_key``. A bare key
 is not enough for the browser: ``url`` is the backend's ``public_url``, a
