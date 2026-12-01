@@ -11,7 +11,7 @@ credential or a response body into an exception, where it would reach a log.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -83,11 +83,34 @@ class HTTPTransport:
 
     def request(self, method: str, path: str, body: object = None) -> object:
         """Send one JSON request and return the decoded response, or ``None``."""
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        content = self._send(method, path, data, "application/json")
+        if not content:
+            return None
+        try:
+            return json.loads(content.decode("utf-8"))
+        except ValueError:
+            raise TransportError("engine returned an invalid JSON response") from None
+
+    def request_lines(self, method: str, path: str, items: Sequence[object]) -> list[object]:
+        """
+        Send ``items`` as JSON Lines and decode a JSON Lines response.
+
+        Typesense's import endpoint takes one document per line and answers with
+        one result per line, so neither side is a single JSON value.
+        """
+        data = "\n".join(json.dumps(item) for item in items).encode("utf-8")
+        content = self._send(method, path, data, "text/plain")
+        try:
+            return [json.loads(line) for line in content.decode("utf-8").splitlines() if line.strip()]
+        except ValueError:
+            raise TransportError("engine returned an invalid JSON Lines response") from None
+
+    def _send(self, method: str, path: str, data: bytes | None, content_type: str) -> bytes:
+        """Send one request and return the raw response body."""
         headers = {"Accept": "application/json", **self.headers}
-        data = None
-        if body is not None:
-            headers["Content-Type"] = "application/json"
-            data = json.dumps(body).encode("utf-8")
+        if data is not None:
+            headers["Content-Type"] = content_type
         request = Request(self.base_url + path, data=data, headers=headers, method=method)
         try:
             with self._opener.open(request, timeout=self.timeout) as response:
@@ -99,9 +122,4 @@ class HTTPTransport:
             raise TransportError("engine request failed") from None
         if len(content) > self.max_response_bytes:
             raise TransportError("engine response exceeds the size limit")
-        if not content:
-            return None
-        try:
-            return json.loads(content.decode("utf-8"))
-        except ValueError:
-            raise TransportError("engine returned an invalid JSON response") from None
+        return content
