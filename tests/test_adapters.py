@@ -12,6 +12,7 @@ from openedx_search.adapters import (
     RebuildTarget,
     SearchCredential,
     SearchQuery,
+    WriteFailed,
     normalize_filter_expression,
 )
 from openedx_search.config import BackendConfig
@@ -351,14 +352,33 @@ def test_search_query_freezes_filters():
 @pytest.mark.parametrize(
     ("kwargs", "error", "message"),
     [
-        ({"text": None}, ValueError, "text must be a string"),
+        ({"text": None}, TypeError, "text must be a string"),
         ({"filters": "id = x"}, TypeError, "not a string"),
         ({"offset": -1}, ValueError, "non-negative integer"),
         ({"limit": 0}, ValueError, "positive integer"),
-        ({"limit": True}, ValueError, "positive integer"),
+        ({"offset": True}, TypeError, "offset must be an integer"),
+        ({"limit": True}, TypeError, "limit must be an integer"),
     ],
 )
 def test_search_query_rejects_invalid_parts(kwargs, error, message):
     """The query is typed and bounded before any adapter sees it."""
     with pytest.raises(error, match=message):
         SearchQuery(**kwargs)
+
+
+def test_write_failed_with_unit_keeps_the_subclass() -> None:
+    """Adding a unit does not rebuild a subclass as the base class."""
+
+    class SpecialWriteFailed(WriteFailed):
+        """A future engine-specific failure."""
+
+    original = SpecialWriteFailed("boom")
+
+    wrapped = original.with_unit("course-1")
+
+    assert isinstance(wrapped, SpecialWriteFailed)
+    assert wrapped.unit == "course-1"
+    assert "course-1" in str(wrapped)
+    assert wrapped.__cause__ is original
+    assert original.with_unit(None) is original
+    assert SpecialWriteFailed("boom", unit="x").with_unit("y").unit == "x"
