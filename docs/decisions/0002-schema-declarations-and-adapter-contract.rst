@@ -157,6 +157,7 @@ Each adapter implements ``openedx_search.adapters.Adapter``:
     upsert(documents, target=None)                         -> WriteReceipt
     delete(primary_keys=None, *, filter=None, target=None) -> WriteReceipt
     check_write(receipt)                                   -> WriteReceipt
+    check_writes(receipts)                                 -> tuple[WriteReceipt, ...]
     search(query)                                          -> SearchResult
     mint_credential(scope, expires_in)                     -> SearchCredential
 
@@ -280,6 +281,13 @@ HTTP 200 even when a document is rejected. The adapter reads every result line
 and raises ``WriteFailed`` when any line reports ``"success": false``, so a 200
 alone never marks a batch complete.
 
+``check_writes(receipts)`` checks a batch of receipts and preserves their order
+and each receipt's ``unit``. The base implementation loops ``check_write``; an
+adapter whose engine has a batch task endpoint overrides it, as Meilisearch does
+with ``GET /tasks?uids=``. It is an adapter method used by the rebuild worker,
+not part of the consumer API. A failed or unknown task raises ``WriteFailed``
+with the receipt's unit.
+
 ``begin_rebuild(target)`` creates and configures the target from
 ``self.schema``; the library mints the ``RebuildTarget(index, version,
 generation)`` and holds the lease before the call. The generation is unique to
@@ -339,6 +347,14 @@ library adds only the behaviour below.
    * - ``rebuild``
      - ``begin_rebuild``, ``commit_rebuild`` / ``abort_rebuild``
      - stream source; dual-write; accepted race
+
+The operator API also exposes ``indexes()`` and ``reconcile(use_case)``. They
+are for maintenance and deployment, not the frontend query path. ``indexes()``
+returns one ``IndexStatus`` per registration with the logical index, schema
+version, backend and active rebuild target. ``reconcile(use_case)`` creates
+missing indexes, applies the declared settings and returns the adapter's
+``ReconcileResult``; its ``changed`` flag reports whether anything drifted. A
+consumer can wrap both in its own management command or task.
 
 ``search`` is for maintenance and conformance, not the frontend search path:
 the browser queries the engine directly with a scoped credential, per ADR 0001
@@ -418,10 +434,18 @@ keeps the lease across a cache restart, but it is not a checkpoint: a crashed
 rebuild is discarded and restarts from the beginning, and the lease TTL bounds
 how long it blocks the next rebuild.
 
-The source is a callable returning an iterator of batches, invoked in the rebuild
-worker, so a consumer can page through its database without materializing the
-corpus. Each batch goes to the target and is confirmed with ``check_write``
-before the next is requested. While a same-version target is recorded, ``upsert``
+The source is a callable returning an iterator of ``SourceBatch(unit,
+documents)`` values, invoked in the rebuild worker, so a consumer can page
+through its database without materializing the corpus. ``unit`` is the
+consumer's identifier for the batch, such as a course id. The library copies it
+onto each queued ``WriteReceipt`` and into a ``WriteFailed``, so a failure names
+the unit even when the window holds several. The unit is a label, not a
+checkpoint: a crashed rebuild is still discarded. The rebuild keeps up to
+``OPENEDX_SEARCH_REBUILD_WINDOW`` unconfirmed batches, defaulting to 20. When the
+window is full it checks the pending batches with ``check_writes`` and waits for
+the oldest to finish, and it drains the window before the swap; the next batch
+does not wait for the previous one. This is the bounded window measured in
+openedx-platform's ADR 0003. While a same-version target is recorded, ``upsert``
 and ``delete`` submit to both the live index and the target.
 ``commit_rebuild`` swaps the target in and deletes the old target; any failure
 aborts it.
