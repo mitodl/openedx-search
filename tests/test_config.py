@@ -102,9 +102,7 @@ def test_backend_without_url_raises():
 def test_backend_without_api_key_raises():
     """A backend entry needs a write key."""
     with override_settings(
-        OPENEDX_SEARCH_BACKENDS={
-            "default": {"engine": "meilisearch", "url": "http://localhost:7700"}
-        },
+        OPENEDX_SEARCH_BACKENDS={"default": {"engine": "meilisearch", "url": "http://localhost:7700"}},
         OPENEDX_SEARCH_DEFAULT_BACKEND="default",
     ):
         with pytest.raises(BackendNotFound):

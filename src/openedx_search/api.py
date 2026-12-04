@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, TypeAlias
+from typing import Any
 
 from .adapters import (
     CredentialScope,
@@ -43,7 +43,7 @@ __all__ = [
     "upsert",
 ]
 
-DocumentSource: TypeAlias = Callable[[], Iterable[DocumentBatch]]
+type DocumentSource = Callable[[], Iterable[DocumentBatch]]
 
 
 class RebuildInProgress(RuntimeError):

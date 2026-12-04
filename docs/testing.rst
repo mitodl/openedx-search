@@ -28,6 +28,12 @@ To run just the code quality checks:
 
     $ make quality
 
+To fix lint and formatting issues automatically, which rewrites files in place:
+
+.. code-block:: bash
+
+    $ make format
+
 To run the unit tests under every supported Django version, plus the code
 quality, PII annotation and documentation checks, as CI does:
 

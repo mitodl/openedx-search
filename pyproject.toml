@@ -71,9 +71,7 @@ quality = [
     # A real floor, not a placeholder: `edx_lint write_uv_constraints`, used by
     # `make upgrade` and `make check-constraints`, was added in 6.2.0.
     "edx-lint>=6.2",
-    "isort>=0",
-    "pycodestyle>=0",
-    "pydocstyle>=0",
+    "ruff>=0",
 ]
 doc = [
     {include-group = "test"},
@@ -164,8 +162,31 @@ uv_constraints = [
     "Django<7.0",  # this repo tests against Django 6.x; overrides the global Django<6.0 constraint
 ]
 
-[tool.isort]
-include_trailing_comma = true
-line_length = 120
-multi_line_output = 3
-skip = ["migrations"]
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # pyflakes
+    "I",      # isort
+    "B",      # flake8-bugbear
+    "C4",     # flake8-comprehensions
+    "UP",     # pyupgrade
+    "DJ",     # flake8-django
+    "D",      # pydocstyle
+]
+
+ignore = [
+    "D200",   # One-line docstring may be spread over three lines
+    "D203",   # 1 blank line required before class docstring (vs D211)
+    "D212",   # Multi-line docstring summary should start at the first line (vs D213)
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Ignore docstring rules so a generated migration never fails linting.
+"**/migrations/*" = ["D"]
+
+[tool.ruff.format]
+preview = true

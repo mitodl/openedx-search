@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, TypeAlias
+from typing import Any
 
 from .config import BackendConfig
 from .registry import UseCaseRegistration
@@ -39,10 +39,10 @@ __all__ = [
     "WriteReceipt",
 ]
 
-Document: TypeAlias = Mapping[str, Any]
-DocumentBatch: TypeAlias = Sequence[Document]
-PrimaryKey: TypeAlias = str
-FilterValue: TypeAlias = str | int | float | bool | datetime
+type Document = Mapping[str, Any]
+type DocumentBatch = Sequence[Document]
+type PrimaryKey = str
+type FilterValue = str | int | float | bool | datetime
 
 
 class AdapterError(RuntimeError):
@@ -110,7 +110,7 @@ class FilterGroup:
         object.__setattr__(self, "terms", terms)
 
 
-FilterExpression: TypeAlias = tuple[FilterGroup, ...]
+type FilterExpression = tuple[FilterGroup, ...]
 
 
 @dataclass(frozen=True)

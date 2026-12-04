@@ -1,3 +1,1 @@
-"""
-Database models for openedx_search.
-"""
+"""Database models for openedx_search."""

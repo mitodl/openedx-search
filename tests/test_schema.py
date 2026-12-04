@@ -323,9 +323,7 @@ def test_id_field_can_be_filterable():
     """Filtering by id is useful and supported."""
     schema = IndexSchema(
         name="filterable_id",
-        fields=(
-            Field("id", FieldType.STRING, required=True, capabilities=Capabilities(filterable=True)),
-        ),
+        fields=(Field("id", FieldType.STRING, required=True, capabilities=Capabilities(filterable=True)),),
     )
     assert schema.field("id").capabilities.filterable is True
 

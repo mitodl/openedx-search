@@ -15,6 +15,7 @@ This repo uses [uv](https://docs.astral.sh/uv/) for dependency management.
 make requirements   # create .venv from uv.lock with all dev dependencies
 make test           # run the unit tests
 make quality        # run the linters
+make format         # auto-fix lint and formatting issues
 make test-all       # run everything CI runs, via tox
 ```
 

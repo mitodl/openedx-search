@@ -1,6 +1,4 @@
-"""
-Smoke tests for the openedx_search package and its Django app.
-"""
+"""Smoke tests for the openedx_search package and its Django app."""
 
 from django.apps import apps
 

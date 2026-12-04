@@ -1,4 +1,4 @@
-.PHONY: check-constraints clean clean_tox compile-requirements coverage diff_cover docs help pii_check \
+.PHONY: check-constraints clean clean_tox compile-requirements coverage diff_cover docs format help pii_check \
         quality requirements selfcheck test test-all upgrade validate
 
 .DEFAULT_GOAL := help
@@ -28,6 +28,10 @@ coverage: clean ## generate and view HTML coverage report
 	uv run pytest --cov-report html
 	$(BROWSER)htmlcov/index.html
 
+format: ## auto-fix ruff lint and formatting issues
+	uv run ruff check --fix .
+	uv run ruff format .
+
 docs: ## generate Sphinx HTML documentation, including API docs
 	uv run tox -e docs
 	$(BROWSER)docs/_build/html/index.html
@@ -56,7 +60,7 @@ check-constraints: ## fail if [tool.uv].constraint-dependencies is out of date
 	  exit 1; \
 	fi
 
-quality: ## check coding style with pycodestyle and pylint
+quality: ## check coding style with ruff and pylint
 	uv run tox -e quality
 
 pii_check: ## check for PII annotations on all Django models

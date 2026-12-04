@@ -88,9 +88,7 @@ def get_backend_config(use_case: str | None = None) -> BackendConfig:
 
     override = overrides.get(use_case) if use_case else None
     if override is not None and not isinstance(override, str):
-        raise BackendNotFound(
-            f"Search backend override for {use_case!r} must be a backend name"
-        )
+        raise BackendNotFound(f"Search backend override for {use_case!r} must be a backend name")
 
     default_name = getattr(settings, "OPENEDX_SEARCH_DEFAULT_BACKEND", None)
     if default_name is not None and not isinstance(default_name, str):
@@ -112,9 +110,7 @@ def get_backend_config(use_case: str | None = None) -> BackendConfig:
 
     unknown = set(declared) - KNOWN_KEYS
     if unknown:
-        raise BackendNotFound(
-            f"Search backend {name!r} has unknown keys: {', '.join(sorted(unknown))}"
-        )
+        raise BackendNotFound(f"Search backend {name!r} has unknown keys: {', '.join(sorted(unknown))}")
 
     engine = declared.get("engine")
     url = declared.get("url")
