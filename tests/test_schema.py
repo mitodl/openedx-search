@@ -17,7 +17,7 @@ from openedx_search.schema import (
 from tests.fixtures import STUDIO_COURSE_SCHEMA, STUDIO_LIBRARY_SCHEMA
 
 
-def test_course_schema_is_valid():
+def test_course_schema_is_valid() -> None:
     """The course schema covers only the course document shape."""
     assert STUDIO_COURSE_SCHEMA.name == "studio_course"
     assert len(STUDIO_COURSE_SCHEMA.fields) == 21
@@ -27,32 +27,32 @@ def test_course_schema_is_valid():
     assert STUDIO_COURSE_SCHEMA.field("access_id").capabilities.filterable is True
 
 
-def test_document_id_from_key_is_stable():
+def test_document_id_from_key_is_stable() -> None:
     """The derived id keeps a readable slug and a stable hash suffix."""
     assert document_id_from_key("block-v1:edX+DemoX+type@html+block@abc") == (
         "block-v1-edx-demox-type-html-block-abc-e1dc33bfca7cc9cb"
     )
 
 
-def test_document_id_matches_the_pattern():
+def test_document_id_matches_the_pattern() -> None:
     """A derived id is addressable by both engines."""
     assert DOCUMENT_ID_PATTERN.match(document_id_from_key("course-v1:edX+DemoX+2026"))
 
 
-def test_document_id_falls_back_to_the_hash():
+def test_document_id_falls_back_to_the_hash() -> None:
     """A key with no alphanumeric characters still yields a valid id."""
     derived = document_id_from_key(":::")
     assert DOCUMENT_ID_PATTERN.match(derived)
     assert derived == document_id_from_key(":::")
 
 
-def test_document_id_rejects_an_empty_key():
+def test_document_id_rejects_an_empty_key() -> None:
     """An empty key has no id."""
     with pytest.raises(ValueError, match="non-empty"):
         document_id_from_key("")
 
 
-def test_document_id_fits_the_engine_limit():
+def test_document_id_fits_the_engine_limit() -> None:
     """A long key still yields an id both engines accept."""
     derived = document_id_from_key("block-v1:" + "x" * 600)
     assert len(derived.encode()) <= MAX_DOCUMENT_ID_BYTES
@@ -60,30 +60,41 @@ def test_document_id_fits_the_engine_limit():
     assert derived.startswith("block-v1-")
 
 
-def test_truncated_document_ids_stay_unique():
+def test_truncated_document_ids_stay_unique() -> None:
     """Two keys that share a truncated slug still differ."""
     prefix = "block-v1:" + "x" * 600
     assert document_id_from_key(prefix + "a") != document_id_from_key(prefix + "b")
 
 
-def test_validate_document_id_accepts_an_engine_safe_id():
+def test_validate_document_id_accepts_an_engine_safe_id() -> None:
     """A valid id is returned unchanged."""
     assert validate_document_id("block-v1-edx-demo") == "block-v1-edx-demo"
 
 
-def test_validate_document_id_rejects_a_colon():
+def test_validate_document_id_rejects_a_colon() -> None:
     """The engines reject a colon in an id."""
     with pytest.raises(ValueError, match="invalid document id"):
         validate_document_id("block-v1:edX+DemoX")
 
 
-def test_validate_document_id_rejects_non_strings():
+def test_validate_document_id_rejects_non_strings() -> None:
     """Ids are strings, not integers or other objects."""
     with pytest.raises(ValueError, match="invalid document id"):
         validate_document_id(1)
 
 
-def test_library_schema_is_valid():
+def test_validate_document_id_accepts_the_maximum_length() -> None:
+    """The filterable limit itself is valid."""
+    assert validate_document_id("a" * MAX_DOCUMENT_ID_BYTES)
+
+
+def test_validate_document_id_rejects_an_id_over_the_limit() -> None:
+    """A filterable id above 468 bytes would fail only at the engine."""
+    with pytest.raises(ValueError, match="maximum is 468"):
+        validate_document_id("a" * (MAX_DOCUMENT_ID_BYTES + 1))
+
+
+def test_library_schema_is_valid() -> None:
     """The library schema is the union of the three library document shapes."""
     assert STUDIO_LIBRARY_SCHEMA.name == "studio_library"
     assert len(STUDIO_LIBRARY_SCHEMA.fields) == 47
@@ -94,7 +105,7 @@ def test_library_schema_is_valid():
     assert STUDIO_LIBRARY_SCHEMA.field("published.num_children").type is FieldType.INT32
 
 
-def test_course_schema_omits_library_only_fields():
+def test_course_schema_omits_library_only_fields() -> None:
     """Course blocks do not carry collections, containers or publish state."""
     course_fields = {entry.name for entry in STUDIO_COURSE_SCHEMA.fields}
     library_fields = {entry.name for entry in STUDIO_LIBRARY_SCHEMA.fields}
@@ -129,7 +140,7 @@ def test_course_schema_omits_library_only_fields():
     assert course_fields <= library_fields
 
 
-def test_field_defaults():
+def test_field_defaults() -> None:
     """A bare field is a string with no capability flags set."""
     entry = Field("title")
     assert entry.type is FieldType.STRING
@@ -140,7 +151,7 @@ def test_field_defaults():
     assert entry.capabilities.sortable is False
 
 
-def test_searchable_field_must_be_string_or_object():
+def test_searchable_field_must_be_string_or_object() -> None:
     """Typesense's ``query_by`` only searches string leaves."""
     with pytest.raises(SchemaError, match="must be a string or object"):
         Field("access_id", FieldType.INT64, capabilities=Capabilities(searchable=True))
@@ -157,7 +168,7 @@ def test_searchable_field_must_be_string_or_object():
     assert content.capabilities.searchable is True
 
 
-def test_searchable_object_leaves_must_be_strings():
+def test_searchable_object_leaves_must_be_strings() -> None:
     """An object field can only be searched through its string leaves."""
     with pytest.raises(SchemaError, match="non-string leaf"):
         IndexSchema(
@@ -180,7 +191,7 @@ def test_searchable_object_leaves_must_be_strings():
     assert schema.field("meta.title").type is FieldType.STRING
 
 
-def test_nested_field_requires_a_declared_parent():
+def test_nested_field_requires_a_declared_parent() -> None:
     """A dotted path must have a declared parent object."""
     with pytest.raises(SchemaError, match="has no declared parent 'tags'"):
         IndexSchema(
@@ -192,7 +203,7 @@ def test_nested_field_requires_a_declared_parent():
         )
 
 
-def test_nested_field_parent_must_be_an_object():
+def test_nested_field_parent_must_be_an_object() -> None:
     """A dotted path cannot hang off a scalar parent."""
     with pytest.raises(SchemaError, match="parent field 'tags' must be an object"):
         IndexSchema(
@@ -205,7 +216,7 @@ def test_nested_field_parent_must_be_an_object():
         )
 
 
-def test_three_level_nested_path_is_valid():
+def test_three_level_nested_path_is_valid() -> None:
     """A three-level path is valid when every parent is an object."""
     schema = IndexSchema(
         name="nested",
@@ -219,7 +230,7 @@ def test_three_level_nested_path_is_valid():
     assert schema.field("a.b.c").type is FieldType.STRING
 
 
-def test_three_level_nested_path_requires_each_parent():
+def test_three_level_nested_path_requires_each_parent() -> None:
     """A three-level path must declare both parents."""
     with pytest.raises(SchemaError, match="has no declared parent 'a.b'"):
         IndexSchema(
@@ -232,7 +243,7 @@ def test_three_level_nested_path_requires_each_parent():
         )
 
 
-def test_searchable_object_three_levels_rejects_non_string_leaf():
+def test_searchable_object_three_levels_rejects_non_string_leaf() -> None:
     """The searchable leaf check walks all declared levels."""
     with pytest.raises(SchemaError, match="non-string leaf 'a.b.c'"):
         IndexSchema(
@@ -246,7 +257,7 @@ def test_searchable_object_three_levels_rejects_non_string_leaf():
         )
 
 
-def test_required_fields_are_marked():
+def test_required_fields_are_marked() -> None:
     """Fields the content/search builders always provide are required."""
     assert STUDIO_COURSE_SCHEMA.field("id").required is True
     assert STUDIO_COURSE_SCHEMA.field("block_type").required is True
@@ -257,43 +268,43 @@ def test_required_fields_are_marked():
     assert STUDIO_LIBRARY_SCHEMA.field("block_type").required is False
 
 
-def test_facetable_implies_filterable():
+def test_facetable_implies_filterable() -> None:
     """Facets are filters in every supported engine."""
     capabilities = Capabilities(facetable=True)
     assert capabilities.filterable is True
 
 
-def test_facetable_keeps_an_explicit_filterable():
+def test_facetable_keeps_an_explicit_filterable() -> None:
     """An explicit filterable flag survives facet normalization."""
     capabilities = Capabilities(facetable=True, filterable=True)
     assert capabilities.filterable is True
 
 
-def test_duplicate_field_names_are_rejected():
+def test_duplicate_field_names_are_rejected() -> None:
     """Two fields cannot share a path."""
     with pytest.raises(SchemaError, match="duplicate field name"):
         IndexSchema(name="duplicate", fields=(Field("id"), Field("id")))
 
 
-def test_id_field_must_be_declared():
+def test_id_field_must_be_declared() -> None:
     """A schema must declare the required string id."""
     with pytest.raises(SchemaError, match="required string field 'id'"):
         IndexSchema(name="missing_id", fields=(Field("other", required=True),))
 
 
-def test_id_field_must_be_string():
+def test_id_field_must_be_string() -> None:
     """Typesense and Meilisearch both use a string id."""
     with pytest.raises(SchemaError, match="field 'id' must be a string"):
         IndexSchema(name="bad_id", fields=(Field("id", FieldType.INT32, required=True),))
 
 
-def test_id_field_must_be_required():
+def test_id_field_must_be_required() -> None:
     """The document id cannot be omitted."""
     with pytest.raises(SchemaError, match="field 'id' must be required"):
         IndexSchema(name="bad_id", fields=(Field("id", FieldType.STRING),))
 
 
-def test_id_field_cannot_be_an_array():
+def test_id_field_cannot_be_an_array() -> None:
     """The document id is a single string."""
     with pytest.raises(SchemaError, match="field 'id' cannot be an array"):
         IndexSchema(
@@ -310,7 +321,7 @@ def test_id_field_cannot_be_an_array():
         (Capabilities(sortable=True), "cannot be sortable"),
     ],
 )
-def test_id_field_rejects_indexing_capabilities(capabilities, message):
+def test_id_field_rejects_indexing_capabilities(capabilities, message) -> None:
     """Typesense ignores the declared id field, so these would be dropped."""
     with pytest.raises(SchemaError, match=message):
         IndexSchema(
@@ -319,7 +330,7 @@ def test_id_field_rejects_indexing_capabilities(capabilities, message):
         )
 
 
-def test_id_field_can_be_filterable():
+def test_id_field_can_be_filterable() -> None:
     """Filtering by id is useful and supported."""
     schema = IndexSchema(
         name="filterable_id",
@@ -328,13 +339,13 @@ def test_id_field_can_be_filterable():
     assert schema.field("id").capabilities.filterable is True
 
 
-def test_object_field_cannot_be_sortable():
+def test_object_field_cannot_be_sortable() -> None:
     """Object fields have no sortable representation."""
     with pytest.raises(SchemaError, match="cannot be sortable"):
         Field("tags", FieldType.OBJECT, capabilities=Capabilities(sortable=True))
 
 
-def test_array_field_cannot_be_sortable():
+def test_array_field_cannot_be_sortable() -> None:
     """Typesense cannot sort array fields."""
     with pytest.raises(SchemaError, match="array field .* cannot be sortable"):
         Field(
@@ -345,7 +356,7 @@ def test_array_field_cannot_be_sortable():
         )
 
 
-def test_object_array_children_must_be_arrays():
+def test_object_array_children_must_be_arrays() -> None:
     """Typesense requires array types inside an object array."""
     with pytest.raises(SchemaError, match="must be an array"):
         IndexSchema(
@@ -358,7 +369,7 @@ def test_object_array_children_must_be_arrays():
         )
 
 
-def test_object_array_children_can_be_arrays():
+def test_object_array_children_can_be_arrays() -> None:
     """An array leaf inside an object array is valid."""
     schema = IndexSchema(
         name="object_array",
@@ -371,7 +382,7 @@ def test_object_array_children_can_be_arrays():
     assert schema.field("items.price").array is True
 
 
-def test_required_field_needs_a_required_parent():
+def test_required_field_needs_a_required_parent() -> None:
     """A document that omits the parent also omits the required child."""
     with pytest.raises(SchemaError, match="parent 'details' is optional"):
         IndexSchema(
@@ -384,7 +395,7 @@ def test_required_field_needs_a_required_parent():
         )
 
 
-def test_required_field_with_required_parent_is_valid():
+def test_required_field_with_required_parent_is_valid() -> None:
     """A required chain can always be satisfied."""
     schema = IndexSchema(
         name="good_required",
@@ -397,55 +408,55 @@ def test_required_field_with_required_parent_is_valid():
     assert schema.field("details.name").required is True
 
 
-def test_additional_properties_requires_object():
+def test_additional_properties_requires_object() -> None:
     """Only object fields can be free-form."""
     with pytest.raises(SchemaError, match="additional_properties requires an object"):
         Field("title", FieldType.STRING, additional_properties=True)
 
 
-def test_nested_paths_are_allowed():
+def test_nested_paths_are_allowed() -> None:
     """Nested fields use dot paths."""
     entry = Field("tags.level0", FieldType.STRING, array=True)
     assert entry.name == "tags.level0"
 
 
-def test_bad_nested_path_is_rejected():
+def test_bad_nested_path_is_rejected() -> None:
     """An empty path segment is invalid."""
     with pytest.raises(SchemaError, match="invalid field path"):
         Field("tags..level0")
 
 
-def test_searchable_order_must_be_positive():
+def test_searchable_order_must_be_positive() -> None:
     """Searchable rank starts at one."""
     with pytest.raises(SchemaError, match="order must be >= 1"):
         Searchable(order=0)
 
 
-def test_searchable_order_is_optional():
+def test_searchable_order_is_optional() -> None:
     """A searchable field may omit the ranking position."""
     assert Searchable().order is None
 
 
-def test_field_lookup_by_name():
+def test_field_lookup_by_name() -> None:
     """``field`` returns the declared entry and raises for unknown names."""
     assert STUDIO_COURSE_SCHEMA.field("usage_key").type is FieldType.STRING
     with pytest.raises(KeyError):
         STUDIO_COURSE_SCHEMA.field("not_a_field")
 
 
-def test_schema_fields_reject_a_bare_string():
+def test_schema_fields_reject_a_bare_string() -> None:
     """A string would be split into characters, one per field."""
     with pytest.raises(SchemaError, match="not a string"):
         IndexSchema(name="bad_fields", fields="abc")
 
 
-def test_schema_fields_must_be_field_instances():
+def test_schema_fields_must_be_field_instances() -> None:
     """A sequence of strings is not a field list."""
     with pytest.raises(SchemaError, match="Field instances"):
         IndexSchema(name="bad_fields", fields=("abc",))
 
 
-def test_invalid_field_type_raises():
+def test_invalid_field_type_raises() -> None:
     """A field type must be one the supported engines share."""
     with pytest.raises(SchemaError, match="invalid field type"):
         Field("title", "nope")

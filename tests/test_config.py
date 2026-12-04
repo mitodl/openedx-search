@@ -12,14 +12,14 @@ MEILISEARCH = {
 }
 
 
-def test_no_default_raises():
+def test_no_default_raises() -> None:
     """An unconfigured deployment fails instead of picking an engine."""
     with override_settings(OPENEDX_SEARCH_BACKENDS={}, OPENEDX_SEARCH_DEFAULT_BACKEND=None):
         with pytest.raises(BackendNotConfigured):
             get_backend_config()
 
 
-def test_resolves_default_backend():
+def test_resolves_default_backend() -> None:
     """The deployment default is used when there is no override."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={"default": MEILISEARCH},
@@ -33,7 +33,7 @@ def test_resolves_default_backend():
     assert config.api_key == "write-secret"
 
 
-def test_use_case_override_wins():
+def test_use_case_override_wins() -> None:
     """A per-use-case backend overrides the deployment default."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={
@@ -51,14 +51,14 @@ def test_use_case_override_wins():
         assert get_backend_config("studio_course").engine == "meilisearch"
 
 
-def test_unknown_backend_raises():
+def test_unknown_backend_raises() -> None:
     """The selected name must exist in the declared backends."""
     with override_settings(OPENEDX_SEARCH_BACKENDS={}, OPENEDX_SEARCH_DEFAULT_BACKEND="missing"):
         with pytest.raises(BackendNotFound):
             get_backend_config()
 
 
-def test_non_string_use_case_backend_raises():
+def test_non_string_use_case_backend_raises() -> None:
     """A non-string override is a configuration error, not a TypeError."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={"default": MEILISEARCH},
@@ -69,7 +69,7 @@ def test_non_string_use_case_backend_raises():
             get_backend_config("forum")
 
 
-def test_non_string_default_backend_raises():
+def test_non_string_default_backend_raises() -> None:
     """A non-string default is a configuration error, not a TypeError."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={"default": MEILISEARCH},
@@ -79,7 +79,7 @@ def test_non_string_default_backend_raises():
             get_backend_config()
 
 
-def test_backend_without_engine_raises():
+def test_backend_without_engine_raises() -> None:
     """A backend entry needs an engine."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={"default": {"url": "http://localhost", "api_key": "secret"}},
@@ -89,7 +89,7 @@ def test_backend_without_engine_raises():
             get_backend_config()
 
 
-def test_backend_without_url_raises():
+def test_backend_without_url_raises() -> None:
     """A backend entry needs a connection URL."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={"default": {"engine": "meilisearch", "api_key": "secret"}},
@@ -99,7 +99,7 @@ def test_backend_without_url_raises():
             get_backend_config()
 
 
-def test_backend_without_api_key_raises():
+def test_backend_without_api_key_raises() -> None:
     """A backend entry needs a write key."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={"default": {"engine": "meilisearch", "url": "http://localhost:7700"}},
@@ -109,7 +109,7 @@ def test_backend_without_api_key_raises():
             get_backend_config()
 
 
-def test_unknown_backend_key_raises():
+def test_unknown_backend_key_raises() -> None:
     """A typo in a key fails instead of being ignored."""
     entry = dict(MEILISEARCH, **{"api-key": "typo"})
     with override_settings(
@@ -120,7 +120,7 @@ def test_unknown_backend_key_raises():
             get_backend_config()
 
 
-def test_keys_are_hidden_and_settings_are_frozen():
+def test_keys_are_hidden_and_settings_are_frozen() -> None:
     """Credentials are left out of the repr and the config is immutable."""
     config = BackendConfig(
         name="default",
@@ -137,7 +137,7 @@ def test_keys_are_hidden_and_settings_are_frozen():
         config.api_key = "other"
 
 
-def test_resolves_search_api_key():
+def test_resolves_search_api_key() -> None:
     """The search key is a first-class field."""
     entry = dict(MEILISEARCH, engine="typesense", search_api_key="search-secret")
     with override_settings(
@@ -150,7 +150,7 @@ def test_resolves_search_api_key():
     assert "search-secret" not in repr(config)
 
 
-def test_search_api_key_is_optional():
+def test_search_api_key_is_optional() -> None:
     """Meilisearch mints tenant tokens from the write key."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={"default": MEILISEARCH},
@@ -159,7 +159,7 @@ def test_search_api_key_is_optional():
         assert get_backend_config().search_api_key is None
 
 
-def test_invalid_search_api_key_raises():
+def test_invalid_search_api_key_raises() -> None:
     """An empty search key is a configuration error, not a silent None."""
     entry = dict(MEILISEARCH, engine="typesense", search_api_key="")
     with override_settings(
@@ -170,7 +170,7 @@ def test_invalid_search_api_key_raises():
             get_backend_config()
 
 
-def test_public_url_defaults_to_connection_url():
+def test_public_url_defaults_to_connection_url() -> None:
     """A single-host deployment uses one URL for both."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={"default": MEILISEARCH},
@@ -179,7 +179,7 @@ def test_public_url_defaults_to_connection_url():
         assert get_backend_config().public_url == "http://localhost:7700"
 
 
-def test_public_url_can_differ_from_connection_url():
+def test_public_url_can_differ_from_connection_url() -> None:
     """The browser URL can be the proxied address while the backend uses the internal one."""
     entry = dict(MEILISEARCH, public_url="https://search.example.com")
     with override_settings(
@@ -192,7 +192,7 @@ def test_public_url_can_differ_from_connection_url():
     assert config.public_url == "https://search.example.com"
 
 
-def test_invalid_public_url_raises():
+def test_invalid_public_url_raises() -> None:
     """An empty public URL is a configuration error."""
     entry = dict(MEILISEARCH, public_url="")
     with override_settings(
@@ -203,14 +203,14 @@ def test_invalid_public_url_raises():
             get_backend_config()
 
 
-def test_non_mapping_backends_raise():
+def test_non_mapping_backends_raise() -> None:
     """The backends setting must be a mapping."""
     with override_settings(OPENEDX_SEARCH_BACKENDS="not-a-mapping", OPENEDX_SEARCH_DEFAULT_BACKEND="default"):
         with pytest.raises(BackendNotConfigured):
             get_backend_config()
 
 
-def test_non_mapping_use_case_backends_raise():
+def test_non_mapping_use_case_backends_raise() -> None:
     """The per-use-case overrides must be a mapping."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={"default": MEILISEARCH},
@@ -221,7 +221,7 @@ def test_non_mapping_use_case_backends_raise():
             get_backend_config()
 
 
-def test_non_mapping_backend_entry_raises():
+def test_non_mapping_backend_entry_raises() -> None:
     """Each backend entry must be a mapping."""
     with override_settings(
         OPENEDX_SEARCH_BACKENDS={"default": "meilisearch"},

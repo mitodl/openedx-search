@@ -15,20 +15,20 @@ from openedx_search.registry import (
 from tests.fixtures import STUDIO_COURSE, STUDIO_COURSE_SCHEMA, STUDIO_LIBRARY, STUDIO_LIBRARY_SCHEMA
 
 
-def test_register_and_get():
+def test_register_and_get() -> None:
     """A registration is retrievable by its use case."""
     register_use_case(STUDIO_COURSE)
     assert get_registration("studio_course") is STUDIO_COURSE
 
 
-def test_duplicate_registration_is_rejected():
+def test_duplicate_registration_is_rejected() -> None:
     """Registering the same use case twice fails by default."""
     register_use_case(STUDIO_COURSE)
     with pytest.raises(UseCaseAlreadyRegistered):
         register_use_case(STUDIO_COURSE)
 
 
-def test_duplicate_index_is_rejected():
+def test_duplicate_index_is_rejected() -> None:
     """A logical index belongs to one use case."""
     register_use_case(STUDIO_COURSE)
     with pytest.raises(RegistrationError, match="index 'studio_content' is already used"):
@@ -41,7 +41,7 @@ def test_duplicate_index_is_rejected():
         )
 
 
-def test_replace_cannot_take_another_use_case_index():
+def test_replace_cannot_take_another_use_case_index() -> None:
     """``replace=True`` cannot take an index owned by another use case."""
     register_use_case(STUDIO_COURSE)
     register_use_case(STUDIO_LIBRARY)
@@ -54,7 +54,7 @@ def test_replace_cannot_take_another_use_case_index():
         register_use_case(replacement, replace=True)
 
 
-def test_unregister_frees_index():
+def test_unregister_frees_index() -> None:
     """Removing a registration makes its index available again."""
     register_use_case(STUDIO_COURSE)
     unregister_use_case("studio_course")
@@ -68,7 +68,7 @@ def test_unregister_frees_index():
     assert get_registration("other_course").index == "studio_content"
 
 
-def test_replace_registration():
+def test_replace_registration() -> None:
     """``replace=True`` allows a controlled re-registration."""
     register_use_case(STUDIO_COURSE)
     replacement = UseCaseRegistration(
@@ -80,14 +80,14 @@ def test_replace_registration():
     assert get_registration("studio_course") is replacement
 
 
-def test_iter_registrations_is_sorted():
+def test_iter_registrations_is_sorted() -> None:
     """Registrations come back ordered by use case name."""
     register_use_case(STUDIO_LIBRARY)
     register_use_case(STUDIO_COURSE)
     assert [item.use_case for item in iter_registrations()] == ["studio_course", "studio_library"]
 
 
-def test_course_and_library_use_separate_schemas():
+def test_course_and_library_use_separate_schemas() -> None:
     """The two Studio indexes no longer share a document schema."""
     register_use_case(STUDIO_COURSE)
     register_use_case(STUDIO_LIBRARY)
@@ -100,7 +100,7 @@ def test_course_and_library_use_separate_schemas():
     assert course.schema is not library.schema
 
 
-def test_unregister_use_case():
+def test_unregister_use_case() -> None:
     """A registration can be removed."""
     register_use_case(STUDIO_COURSE)
     unregister_use_case("studio_course")
@@ -108,26 +108,26 @@ def test_unregister_use_case():
         get_registration("studio_course")
 
 
-def test_unregister_unknown_use_case_raises():
+def test_unregister_unknown_use_case_raises() -> None:
     """Removing an unregistered use case is an error."""
     with pytest.raises(UseCaseNotRegistered):
         unregister_use_case("missing")
 
 
-def test_unknown_use_case_raises():
+def test_unknown_use_case_raises() -> None:
     """Looking up an unregistered use case is an error."""
     with pytest.raises(UseCaseNotRegistered):
         get_registration("missing")
 
 
-def test_ready_style_registration_is_idempotent_with_replace():
+def test_ready_style_registration_is_idempotent_with_replace() -> None:
     """A consumer's ``ready()`` may run more than once in tests or reloads."""
     register_use_case(STUDIO_COURSE, replace=True)
     register_use_case(STUDIO_COURSE, replace=True)
     assert get_registration("studio_course") is STUDIO_COURSE
 
 
-def test_invalid_use_case_name():
+def test_invalid_use_case_name() -> None:
     """Use case names are lower-case identifiers."""
     with pytest.raises(RegistrationError, match="invalid use case name"):
         UseCaseRegistration(
@@ -137,7 +137,7 @@ def test_invalid_use_case_name():
         )
 
 
-def test_invalid_index_name():
+def test_invalid_index_name() -> None:
     """Index names are restricted to the engine-safe charset."""
     with pytest.raises(RegistrationError, match="invalid index name"):
         UseCaseRegistration(
@@ -147,7 +147,7 @@ def test_invalid_index_name():
         )
 
 
-def test_schema_is_required():
+def test_schema_is_required() -> None:
     """A registration cannot be built without an IndexSchema."""
     with pytest.raises(RegistrationError, match="schema must be an IndexSchema"):
         UseCaseRegistration(

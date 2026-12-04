@@ -64,6 +64,8 @@ def validate_document_id(value: object) -> str:
     """Return ``value`` when it is an engine-safe id, or raise ``ValueError``."""
     if not isinstance(value, str) or not DOCUMENT_ID_PATTERN.match(value):
         raise ValueError(f"invalid document id {value!r}")
+    if len(value) > MAX_DOCUMENT_ID_BYTES:
+        raise ValueError(f"document id is {len(value)} bytes; maximum is {MAX_DOCUMENT_ID_BYTES}")
     return value
 
 
@@ -192,9 +194,9 @@ class Field:
             _require(not self.array, f"array field {self.name!r} cannot be sortable")
 
 
-def _validate_id(by_name: dict[str, Field]) -> None:
+def _validate_id(schema_fields_by_name: dict[str, Field]) -> None:
     """Require the fixed string id field."""
-    id_field = by_name.get("id")
+    id_field = schema_fields_by_name.get("id")
     _require(id_field is not None, "a schema must declare the required string field 'id'")
     _require(id_field.type is FieldType.STRING, "field 'id' must be a string")
     _require(id_field.required, "field 'id' must be required")
@@ -204,25 +206,25 @@ def _validate_id(by_name: dict[str, Field]) -> None:
     _require(not id_field.capabilities.sortable, "field 'id' cannot be sortable")
 
 
-def _validate_parent_paths(by_name: dict[str, Field]) -> None:
+def _validate_parent_paths(schema_fields_by_name: dict[str, Field]) -> None:
     """Require a declared object parent for every nested field path."""
-    for name in by_name:
+    for name in schema_fields_by_name:
         if "." not in name:
             continue
         parent_name = name.rsplit(".", 1)[0]
-        parent = by_name.get(parent_name)
+        parent = schema_fields_by_name.get(parent_name)
         _require(parent is not None, f"field {name!r} has no declared parent {parent_name!r}")
         _require(parent.type is FieldType.OBJECT, f"parent field {parent_name!r} must be an object")
 
 
-def _validate_required_children(by_name: dict[str, Field]) -> None:
+def _validate_required_children(schema_fields_by_name: dict[str, Field]) -> None:
     """Require every ancestor of a required field to be required too."""
-    for name, entry in by_name.items():
+    for name, entry in schema_fields_by_name.items():
         if not entry.required:
             continue
         parent_name = name.rsplit(".", 1)[0] if "." in name else None
         while parent_name is not None:
-            parent = by_name[parent_name]
+            parent = schema_fields_by_name[parent_name]
             _require(
                 parent.required,
                 f"field {name!r} is required but parent {parent_name!r} is optional",
@@ -230,12 +232,12 @@ def _validate_required_children(by_name: dict[str, Field]) -> None:
             parent_name = parent_name.rsplit(".", 1)[0] if "." in parent_name else None
 
 
-def _validate_array_object_children(by_name: dict[str, Field]) -> None:
+def _validate_array_object_children(schema_fields_by_name: dict[str, Field]) -> None:
     """Require a field inside an object array to be an array itself."""
-    for name, entry in by_name.items():
+    for name, entry in schema_fields_by_name.items():
         parent_name = name.rsplit(".", 1)[0] if "." in name else None
         while parent_name is not None:
-            parent = by_name[parent_name]
+            parent = schema_fields_by_name[parent_name]
             if parent.type is FieldType.OBJECT and parent.array:
                 _require(
                     entry.array,
@@ -245,16 +247,16 @@ def _validate_array_object_children(by_name: dict[str, Field]) -> None:
             parent_name = parent_name.rsplit(".", 1)[0] if "." in parent_name else None
 
 
-def _validate_searchable_objects(by_name: dict[str, Field]) -> None:
+def _validate_searchable_objects(schema_fields_by_name: dict[str, Field]) -> None:
     """Reject searchable objects whose declared leaves are not strings."""
-    for entry in by_name.values():
+    for entry in schema_fields_by_name.values():
         if entry.type is not FieldType.OBJECT or not entry.capabilities.searchable:
             continue
         prefix = entry.name + "."
-        for child_name, child in by_name.items():
+        for child_name, child in schema_fields_by_name.items():
             if not child_name.startswith(prefix):
                 continue
-            if any(other_name.startswith(child_name + ".") for other_name in by_name):
+            if any(other_name.startswith(child_name + ".") for other_name in schema_fields_by_name):
                 continue
             _require(
                 child.type is FieldType.STRING,
@@ -292,16 +294,16 @@ class IndexSchema:
             _require(isinstance(entry, Field), "fields must be Field instances")
         object.__setattr__(self, "fields", fields)
 
-        by_name: dict[str, Field] = {}
+        schema_fields_by_name: dict[str, Field] = {}
         for entry in fields:
-            _require(entry.name not in by_name, f"duplicate field name {entry.name!r}")
-            by_name[entry.name] = entry
+            _require(entry.name not in schema_fields_by_name, f"duplicate field name {entry.name!r}")
+            schema_fields_by_name[entry.name] = entry
 
-        _validate_id(by_name)
-        _validate_parent_paths(by_name)
-        _validate_required_children(by_name)
-        _validate_array_object_children(by_name)
-        _validate_searchable_objects(by_name)
+        _validate_id(schema_fields_by_name)
+        _validate_parent_paths(schema_fields_by_name)
+        _validate_required_children(schema_fields_by_name)
+        _validate_array_object_children(schema_fields_by_name)
+        _validate_searchable_objects(schema_fields_by_name)
 
     def field(self, name: str) -> Field:
         """
