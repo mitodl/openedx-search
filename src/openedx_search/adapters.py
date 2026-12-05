@@ -36,6 +36,7 @@ __all__ = [
     "RebuildTarget",
     "ReconcileResult",
     "SearchCredential",
+    "SearchQuery",
     "SearchResult",
     "UnsupportedSchema",
     "WriteFailed",
@@ -239,8 +240,47 @@ class ReconcileResult:
 
 
 @dataclass(frozen=True)
+class SearchQuery:
+    """
+    One search request: text, one page and exact filters.
+
+    ``text`` is the query string; an empty string matches every document.
+    ``filters`` is the same expression ``delete`` accepts, so groups are combined
+    with AND and the terms inside a group with OR. ``offset`` is the number of
+    documents to skip and ``limit`` the positive number to return. The adapter
+    rejects a page its engine cannot return in full, so an engine cap never
+    silently truncates a page.
+
+    A term with one value is an equality match, rendered as a one-element IN
+    list (``id IN [x]``); a term with several values is an IN list
+    (``id IN [x, y, z]``).
+    """
+
+    text: str = ""
+    filters: FilterExpression = ()
+    offset: int = 0
+    limit: int = 20
+
+    def __post_init__(self) -> None:
+        """Validate the query and freeze the filter groups."""
+        if not isinstance(self.text, str):
+            raise ValueError("text must be a string")
+        object.__setattr__(self, "filters", normalize_filter_expression(self.filters))
+        if isinstance(self.offset, bool) or not isinstance(self.offset, int) or self.offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        if isinstance(self.limit, bool) or not isinstance(self.limit, int) or self.limit < 1:
+            raise ValueError("limit must be a positive integer")
+
+
+@dataclass(frozen=True)
 class SearchResult:
-    """Documents and count accuracy from one search."""
+    """
+    Documents and count accuracy from one search.
+
+    ``total`` is the number of matches, and ``total_is_exact`` says whether the
+    engine counted all of them. Whether the count is exact is an engine
+    property, never assumed from a successful request.
+    """
 
     documents: tuple[Document, ...]
     total: int
@@ -327,8 +367,8 @@ class Adapter(ABC):
         """Perform one status check; never sleep or retry."""
 
     @abstractmethod
-    def search(self, query: Any) -> SearchResult:
-        """Run one search. The query model is specified separately."""
+    def search(self, query: SearchQuery) -> SearchResult:
+        """Run one search with the typed query model."""
 
     @abstractmethod
     def mint_credential(self, scope: CredentialScope, expires_in: timedelta) -> SearchCredential:

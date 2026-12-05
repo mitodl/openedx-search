@@ -12,7 +12,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
 
 from .adapters import (
     CredentialScope,
@@ -21,12 +20,14 @@ from .adapters import (
     PrimaryKey,
     RebuildTarget,
     SearchCredential,
+    SearchQuery,
     SearchResult,
     WriteReceipt,
     get_adapter,
     normalize_filter_expression,
 )
 from .documents import DocumentError, validate_documents
+from .filters import validate_filter_fields
 from .registry import get_registration
 from .schema import document_id_from_key, validate_document_id
 
@@ -37,6 +38,7 @@ __all__ = [
     "RebuildInProgress",
     "RebuildResult",
     "SearchCredential",
+    "SearchQuery",
     "check_write",
     "delete",
     "document_id_from_key",
@@ -112,14 +114,17 @@ def delete(
     filter expression used by search, never a raw engine string.
 
     Exactly one of ``primary_keys`` and ``filter`` is required, and neither may
-    be empty, so a bare call cannot empty an index. The rebuild target
-    dual-write lands with the rebuild lifecycle.
+    be empty, so a bare call cannot empty an index. Every filter field must be
+    declared and filterable in the registration's schema; ``id`` is always
+    allowed. The rebuild target dual-write lands with the rebuild lifecycle.
     """
     registration = get_registration(use_case)
     keys = _normalize_primary_keys(primary_keys)
     expression = None if filter is None else normalize_filter_expression(filter, raise_if_empty=True)
     if (keys is None) == (expression is None):
         raise ValueError("exactly one of primary_keys and filter is required")
+    if expression is not None:
+        validate_filter_fields(registration.schema, expression)
     return get_adapter(registration).delete(primary_keys=keys, filter=expression)
 
 
@@ -177,15 +182,27 @@ def rebuild(use_case: str, document_source: DocumentSource) -> RebuildResult:
     raise NotImplementedError("rebuild is implemented with the engine adapters")  # pragma: no cover
 
 
-def search(use_case: str, query: Any) -> SearchResult:
+def search(use_case: str, query: SearchQuery) -> SearchResult:
     """
-    Run one query through the adapter.
+    Run one query through the adapter for the use case's backend.
 
-    This is for maintenance and conformance, not the frontend search path. The
-    browser queries the engine directly with a scoped credential, so this does
-    not proxy the frontend's searches. The query model lands with the query API.
+    ``query`` is a :class:`SearchQuery`: the text, one page and the exact
+    filters. Every filter field must be declared and filterable in the
+    registration's schema; ``id`` is always allowed. This is for maintenance
+    and conformance, not the frontend search path. The browser queries the
+    engine directly with a scoped credential, so this does not proxy the
+    frontend's searches. Whether ``total`` is exact is the engine's
+    property, reported in ``SearchResult.total_is_exact``. An adapter may reject
+    a page window beyond its engine's limit even when ``total`` reports more
+    matches. The request uses the backend's ``api_key``: on Meilisearch
+    that key needs the ``search`` action as well as the ``settings.get`` read
+    the adapter already performs for reconcile.
     """
-    raise NotImplementedError("search is implemented with the engine adapters")  # pragma: no cover
+    if not isinstance(query, SearchQuery):
+        raise ValueError("query must be a SearchQuery")
+    registration = get_registration(use_case)
+    validate_filter_fields(registration.schema, query.filters)
+    return get_adapter(registration).search(query)
 
 
 def mint_credential(  # pylint: disable=unused-argument

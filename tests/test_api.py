@@ -6,11 +6,20 @@ from datetime import timedelta
 import pytest
 from django.test import override_settings
 
-from openedx_search.adapters import CredentialScope, FilterGroup, FilterTerm, WriteReceipt, register_adapter
-from openedx_search.api import DocumentError, check_write, delete, mint_credential, upsert
+from openedx_search.adapters import (
+    CredentialScope,
+    FilterGroup,
+    FilterTerm,
+    SearchQuery,
+    SearchResult,
+    WriteReceipt,
+    register_adapter,
+)
+from openedx_search.api import DocumentError, check_write, delete, mint_credential, search, upsert
 from openedx_search.config import BackendConfig
 from openedx_search.registry import UseCaseNotRegistered, register_use_case
 from tests.fakes import SIMPLE_REGISTRATION, FakeAdapter
+from tests.fixtures import STUDIO_COURSE
 
 FAKE_BACKENDS = {
     "default": {"engine": "fake", "url": "http://fake", "api_key": "secret"},
@@ -108,7 +117,7 @@ def test_delete_rejects_invalid_primary_keys(fake_adapter: FakeAdapter, primary_
 
 def test_delete_by_filter(fake_adapter: FakeAdapter) -> None:
     """The abstract filter expression reaches the adapter unchanged."""
-    expression = (FilterGroup((FilterTerm("title", ("Hello",)),)),)
+    expression = (FilterGroup((FilterTerm("id", ("doc-1",)),)),)
 
     delete("simple", filter=expression)
 
@@ -142,6 +151,43 @@ def test_delete_rejects_an_empty_filter() -> None:
         delete("simple", filter=())
 
 
+@pytest.mark.parametrize(
+    "term",
+    [
+        FilterTerm("title", ("Hello",)),
+        FilterTerm("nope", ("x",)),
+    ],
+)
+def test_filters_reject_a_field_the_schema_cannot_filter(fake_adapter: FakeAdapter, term: FilterTerm) -> None:
+    """A declared-but-unfilterable or undeclared field fails before the adapter."""
+    expression = (FilterGroup((term,)),)
+
+    with pytest.raises(ValueError, match=f"filter field {term.field!r}"):
+        search("simple", SearchQuery(filters=expression))
+    with pytest.raises(ValueError, match=f"filter field {term.field!r}"):
+        delete("simple", filter=expression)
+
+    assert fake_adapter.calls == []
+
+
+def test_filters_accept_the_primary_key_and_a_filterable_nested_field(
+    fake_adapter: FakeAdapter,
+) -> None:
+    """``id`` is always filterable and nested fields use their declared name."""
+    register_use_case(STUDIO_COURSE)
+    expression = (
+        FilterGroup((
+            FilterTerm("id", ("doc-1",)),
+            FilterTerm("tags.level0", ("openedx",)),
+        )),
+    )
+
+    search("studio_course", SearchQuery(filters=expression))
+    delete("studio_course", filter=expression)
+
+    assert [call[0] for call in fake_adapter.calls] == ["search", "delete"]
+
+
 def test_check_write_delegates(fake_adapter: FakeAdapter) -> None:
     """One poll reaches the adapter and returns its receipt."""
     receipt = WriteReceipt(task_id=7)
@@ -164,3 +210,21 @@ def test_check_write_unknown_use_case() -> None:
     """The registration must exist."""
     with pytest.raises(UseCaseNotRegistered):
         check_write("missing", WriteReceipt())
+
+
+def test_search_delegates_the_query_to_the_adapter(fake_adapter):
+    """The typed query reaches the adapter unchanged and its result is returned."""
+    query = SearchQuery(text="hello", limit=5)
+
+    result = search("simple", query)
+
+    assert fake_adapter.calls == [("search", query)]
+    assert result == SearchResult(documents=(), total=0)
+
+
+def test_search_requires_a_typed_query(fake_adapter):
+    """A raw mapping is not a query, so nothing reaches the adapter."""
+    with pytest.raises(ValueError, match="SearchQuery"):
+        search("simple", {"text": "hello"})
+
+    assert fake_adapter.calls == []
