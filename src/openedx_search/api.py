@@ -32,6 +32,7 @@ from .registry import get_registration
 from .schema import document_id_from_key, validate_document_id
 
 __all__ = [
+    "DEFAULT_CREDENTIAL_LIFETIME",
     "CredentialScope",
     "DocumentError",
     "DocumentSource",
@@ -49,6 +50,9 @@ __all__ = [
 ]
 
 type DocumentSource = Callable[[], Iterable[DocumentBatch]]
+
+DEFAULT_CREDENTIAL_LIFETIME = timedelta(minutes=30)
+"""The lifetime of a minted credential when the caller does not pass one."""
 
 
 class RebuildInProgress(RuntimeError):
@@ -205,14 +209,17 @@ def search(use_case: str, query: SearchQuery) -> SearchResult:
     return get_adapter(registration).search(query)
 
 
-def mint_credential(  # pylint: disable=unused-argument
-    use_case: str, scope: CredentialScope, expires_in: timedelta
+def mint_credential(
+    use_case: str,
+    scope: CredentialScope,
+    expires_in: timedelta = DEFAULT_CREDENTIAL_LIFETIME,
 ) -> SearchCredential:
     """
     Mint a scoped, expiring credential for direct frontend queries.
 
     ``scope`` is a :class:`CredentialScope` carrying the tenant filters.
-    ``expires_in`` is the positive lifetime of the credential. The adapter
+    ``expires_in`` is the positive lifetime of the credential; it defaults to
+    :data:`DEFAULT_CREDENTIAL_LIFETIME`, a 30 minute window. The adapter
     converts it to the engine's absolute expiry (Typesense's Unix timestamp,
     Meilisearch's expiry date). The credential is derived locally; no request is
     proxied through Django.
@@ -222,6 +229,11 @@ def mint_credential(  # pylint: disable=unused-argument
     connection URL, and the index name belongs to the adapter, so the browser
     needs all three rather than a bare key.
     """
+    if not isinstance(scope, CredentialScope):
+        raise TypeError("scope must be a CredentialScope")
+    if not isinstance(expires_in, timedelta):
+        raise TypeError("expires_in must be a timedelta")
     if expires_in <= timedelta(0):
         raise ValueError("expires_in must be positive")
-    raise NotImplementedError("mint_credential is implemented with the engine adapters")  # pragma: no cover
+    registration = get_registration(use_case)
+    return get_adapter(registration).mint_credential(scope, expires_in)
