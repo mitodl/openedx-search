@@ -375,7 +375,9 @@ and one page. ``offset`` is non-negative and ``limit`` is positive, 20 by
 default. ``SearchQuery`` checks all of this before the adapter sees it. An
 adapter rejects a page its engine cannot return in full. Whether ``total`` in
 ``SearchResult`` is exact is an engine property, reported in
-``SearchResult.total_is_exact`` and never assumed.
+``SearchResult.total_is_exact`` and never assumed. Typesense returns at most 250
+hits per page, and its ``found`` count is exact unless the search was cut off by
+``search_cutoff_ms``.
 
 Filters are exact matches. ``FilterExpression`` is a sequence of
 ``FilterGroup`` values combined with AND, and each group holds ``FilterTerm``
