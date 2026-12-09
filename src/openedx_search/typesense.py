@@ -73,6 +73,7 @@ from .adapters import (
     RebuildTarget,
     ReconcileResult,
     SearchCredential,
+    SearchQuery,
     SearchResult,
     UnsupportedSchema,
     WriteFailed,
@@ -87,6 +88,7 @@ from .transport import HTTPTransport, TransportError
 __all__ = [
     "EXACT_SUFFIX",
     "INDEX_FIELD",
+    "MAX_PAGE_SIZE",
     "MAX_SEARCHABLE_FIELDS",
     "TypesenseAdapter",
     "register",
@@ -104,6 +106,9 @@ _TOP_WEIGHT = 127
 # Primary keys go into the DELETE query string. 200 ids at the 468-byte limit
 # stay near 100 KB; Typesense refused a 454 KB query.
 DELETE_BATCH_SIZE = 200
+
+# Typesense refuses a search page of more than 250 hits.
+MAX_PAGE_SIZE = 250
 
 _TYPES = {
     FieldType.STRING: "string",
@@ -307,7 +312,8 @@ class TypesenseAdapter(Adapter):
         """
         Point the alias at the target and delete the collection it replaced.
 
-        Typesense accepts an alias to a collection that does not exist, so the
+        There are no writes to wait for: every write to the target completed
+        before it returned. Typesense accepts an alias to a collection that does not exist, so the
         target is checked first: a stale rebuild whose target was cleaned up by
         a newer one must not repoint the alias and delete the live collection.
         """
@@ -371,9 +377,63 @@ class TypesenseAdapter(Adapter):
             raise AdapterError("Typesense writes complete synchronously; this receipt is not from Typesense")
         return receipt
 
-    def search(self, query: Any) -> SearchResult:
-        """Run one search once the query model exists (FAL-4406)."""
-        raise NotImplementedError("Typesense search lands with the query API")
+    def search(self, query: SearchQuery) -> SearchResult:
+        """
+        Run one query against the live alias.
+
+        The search goes through ``/multi_search`` because a ``GET`` search
+        refuses a query string over 4000 characters, which a filter on a few
+        hundred ids exceeds. ``/multi_search`` reports a failed search inside an
+        HTTP 200, so the result's ``code`` is checked. A page over Typesense's
+        250-hit cap is rejected before the request. ``found`` counts every
+        match, so the total is exact unless Typesense reports that the search
+        was cut off.
+        """
+        if query.limit > MAX_PAGE_SIZE:
+            raise AdapterError(
+                f"Typesense returns at most {MAX_PAGE_SIZE} hits per page; limit {query.limit} exceeds it"
+            )
+        parameters: dict[str, Any] = {
+            "collection": self.index,
+            "q": query.text or "*",
+            "offset": query.offset,
+            "limit": query.limit,
+        }
+        if query.text:
+            searchable = self.search_parameters()
+            if not searchable:
+                raise AdapterError(f"index {self.index!r} declares no searchable field to match text against")
+            parameters.update(searchable)
+        if query.filters:
+            parameters["filter_by"] = self.render_filter(query.filters)
+        exclude = self._exclude_fields()
+        if exclude:
+            parameters["exclude_fields"] = exclude
+        response = self._transport.request("POST", "/multi_search", body={"searches": [parameters]})
+        results = response.get("results") if isinstance(response, Mapping) else None
+        if not isinstance(results, list) or len(results) != 1 or not isinstance(results[0], Mapping):
+            raise AdapterError("Typesense returned an invalid search response")
+        result = results[0]
+        if "code" in result or "error" in result:
+            # The error message only, never the request: it can echo filter values.
+            raise AdapterError(f"Typesense search failed (HTTP {result.get('code')}): {result.get('error')}")
+        found = result.get("found")
+        if isinstance(found, bool) or not isinstance(found, int) or found < 0:
+            raise AdapterError("Typesense returned no found count")
+        hits = result.get("hits")
+        if not isinstance(hits, list):
+            raise AdapterError("Typesense returned invalid search hits")
+        documents = []
+        for hit in hits:
+            document = hit.get("document") if isinstance(hit, Mapping) else None
+            if not isinstance(document, Mapping):
+                raise AdapterError("Typesense returned an invalid search hit")
+            documents.append(dict(document))
+        return SearchResult(
+            documents=tuple(documents),
+            total=found,
+            total_is_exact=result.get("search_cutoff") is not True,
+        )
 
     def mint_credential(
         self,
@@ -402,9 +462,9 @@ class TypesenseAdapter(Adapter):
             **self.search_parameters(),
             "filter_by": filter_by,
         }
-        exact = sorted(self._exact_fields())
-        if exact:
-            parameters["exclude_fields"] = ",".join(name + EXACT_SUFFIX for name in exact)
+        exclude = self._exclude_fields()
+        if exclude:
+            parameters["exclude_fields"] = exclude
         return SearchCredential(
             url=self.backend.public_url or self.backend.url,
             index_name=self.index,
@@ -423,6 +483,10 @@ class TypesenseAdapter(Adapter):
             for field in self.schema.fields
             if field.type is FieldType.STRING and field.capabilities.filterable and field.name != "id"
         )
+
+    def _exclude_fields(self) -> str:
+        """Return the digest companions as ``exclude_fields``; ``store: false`` misses nested ones."""
+        return ",".join(name + EXACT_SUFFIX for name in sorted(self._exact_fields()))
 
     def _render_term(self, term: FilterTerm) -> str:
         """Render one term on ``id``, a digest companion or a plain field."""

@@ -18,6 +18,8 @@ from openedx_search.adapters import (
     FilterTerm,
     RebuildTarget,
     SearchCredential,
+    SearchQuery,
+    SearchResult,
     UnsupportedSchema,
     WriteFailed,
     WriteReceipt,
@@ -31,6 +33,7 @@ from openedx_search.typesense import (
     DELETE_BATCH_SIZE,
     EXACT_SUFFIX,
     INDEX_FIELD,
+    MAX_PAGE_SIZE,
     MAX_SEARCHABLE_FIELDS,
     TypesenseAdapter,
     register,
@@ -837,10 +840,123 @@ def test_check_write_rejects_an_incomplete_receipt():
         _adapter().check_write(WriteReceipt(task_id=3))
 
 
-def test_search_is_deferred_to_the_query_api():
-    """The read side lands with its own contract."""
-    with pytest.raises(NotImplementedError, match="query API"):
-        _adapter().search("anything")
+def test_check_writes_keeps_each_receipt_and_its_unit_without_a_request():
+    """The rebuild window's batch check passes complete receipts through, units intact."""
+    transport = FakeTransport()
+    receipts = (WriteReceipt(complete=True, unit="course-1"), WriteReceipt(complete=True, unit="course-2"))
+
+    assert _adapter(transport=transport).check_writes(receipts) == receipts
+    assert not transport.requests
+
+
+def _found(*documents, found=None, **extra):
+    """Build a ``/multi_search`` response holding one search result."""
+    hits = [{"document": document, "highlights": []} for document in documents]
+    return {"results": [{"found": len(documents) if found is None else found, "hits": hits, **extra}]}
+
+
+def test_search_sends_the_text_page_and_filters():
+    """Text queries the ranked fields; filters render against the digests; companions stay out."""
+    transport = FakeTransport([_found({"id": "a", "display_name": "Intro"}, found=41)])
+    query = SearchQuery(
+        text="intro",
+        filters=(FilterGroup((FilterTerm("org", ("openedx",)),)),),
+        offset=20,
+        limit=10,
+    )
+
+    result = _adapter(transport=transport).search(query)
+
+    assert result == SearchResult(
+        documents=({"id": "a", "display_name": "Intro"},),
+        total=41,
+        total_is_exact=True,
+    )
+    method, path, body = transport.requests[0]
+    assert (method, path) == ("POST", "/multi_search")
+    adapter = _adapter()
+    assert body == {
+        "searches": [
+            {
+                "collection": "studio_content",
+                "q": "intro",
+                "offset": 20,
+                "limit": 10,
+                **adapter.search_parameters(),
+                "filter_by": f"(org{EXACT_SUFFIX}:=[`{sha('openedx')}`])",
+                "exclude_fields": (
+                    "block_id__exact,block_type__exact,breadcrumbs.usage_key__exact,"
+                    "content.problem_types__exact,context_key__exact,org__exact,tags.level0__exact,"
+                    "tags.level1__exact,tags.level2__exact,tags.level3__exact,tags.taxonomy__exact,"
+                    "usage_key__exact"
+                ),
+            }
+        ]
+    }
+
+
+def test_search_without_text_matches_every_document():
+    """An empty text is Typesense's wildcard, which needs no ``query_by``."""
+    transport = FakeTransport([_found()])
+
+    result = _adapter(_registration(Field("title", FieldType.STRING)), transport=transport).search(SearchQuery())
+
+    assert result == SearchResult(documents=(), total=0, total_is_exact=True)
+    assert transport.requests[0][2] == {
+        "searches": [{"collection": "small", "q": "*", "offset": 0, "limit": 20}]
+    }
+
+
+def test_search_rejects_a_page_over_the_engine_cap():
+    """Typesense refuses more than 250 hits per page; the adapter refuses first."""
+    transport = FakeTransport()
+
+    with pytest.raises(AdapterError, match="at most 250"):
+        _adapter(transport=transport).search(SearchQuery(limit=MAX_PAGE_SIZE + 1))
+    assert not transport.requests
+
+
+def test_search_rejects_text_without_a_searchable_field():
+    """Typesense needs ``query_by`` for anything but the wildcard."""
+    adapter = _adapter(_registration(Field("title", FieldType.STRING)))
+
+    with pytest.raises(AdapterError, match="no searchable field"):
+        adapter.search(SearchQuery(text="hello"))
+
+
+def test_search_reports_a_cut_off_total_as_inexact():
+    """A search stopped by ``search_cutoff_ms`` counted only part of the matches."""
+    transport = FakeTransport([_found({"id": "a"}, found=9, search_cutoff=True)])
+
+    result = _adapter(transport=transport).search(SearchQuery())
+
+    assert result.total_is_exact is False
+
+
+def test_search_raises_the_error_inside_a_successful_response():
+    """``/multi_search`` answers HTTP 200 and puts the failed search's code in the result."""
+    transport = FakeTransport([{"results": [{"code": 404, "error": "Collection not found"}]}])
+
+    with pytest.raises(AdapterError, match=r"HTTP 404\): Collection not found"):
+        _adapter(transport=transport).search(SearchQuery())
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        {"results": []},
+        {"results": ["x"]},
+        {"results": [{"hits": []}]},
+        {"results": [{"found": True, "hits": []}]},
+        {"results": [{"found": 1, "hits": None}]},
+        {"results": [{"found": 1, "hits": [{"document": "x"}]}]},
+    ],
+)
+def test_search_rejects_an_invalid_response(response):
+    """A malformed response fails instead of returning a wrong page."""
+    with pytest.raises(AdapterError, match="Typesense returned"):
+        _adapter(transport=FakeTransport([response])).search(SearchQuery())
 
 
 def test_mint_credential_matches_the_typesense_reference(monkeypatch):
