@@ -259,9 +259,7 @@ class TypesenseAdapter(Adapter):
             return IndexDrift(self.index, self.schema.version, DriftStatus.MISSING)
         live_version = self._version_of(live)
         if live_version != self.schema.version:
-            return IndexDrift(
-                self.index, self.schema.version, DriftStatus.REBUILD_REQUIRED, live_version=live_version
-            )
+            return IndexDrift(self.index, self.schema.version, DriftStatus.REBUILD_REQUIRED, live_version=live_version)
         collection = self._live_description(live)
         if not self._nested_matches(collection):
             return IndexDrift(
@@ -315,9 +313,7 @@ class TypesenseAdapter(Adapter):
 
         collection = self._live_description(live)
         if not self._nested_matches(collection):
-            raise IncompatibleChange(
-                f"collection {live!r} cannot change enable_nested_fields; rebuild the index"
-            )
+            raise IncompatibleChange(f"collection {live!r} cannot change enable_nested_fields; rebuild the index")
         changes = self._field_changes(collection.get("fields"))
         hidden = self._hidden_additions(collection, changes)
         if hidden:

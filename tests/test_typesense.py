@@ -410,7 +410,7 @@ def test_reconcile_changes_parents_before_children():
 
 
 def _without_org_companion(num_documents):
-    """A live collection whose ``org`` is not yet filterable, holding ``num_documents``."""
+    """Return a live collection whose ``org`` is not yet filterable, holding ``num_documents``."""
     collection = _collection(_adapter(), num_documents=num_documents)
     collection["fields"] = [field for field in collection["fields"] if field["name"] != "org" + EXACT_SUFFIX]
     return collection
@@ -438,9 +438,7 @@ def test_reconcile_refuses_a_hidden_field_for_existing_documents():
 def test_drift_applies_a_nested_companion_in_place():
     """``store: false`` does not hide a nested field, so its stored parent fills it for existing documents."""
     collection = _collection(_adapter(), num_documents=3)
-    collection["fields"] = [
-        field for field in collection["fields"] if field["name"] != "tags.level0" + EXACT_SUFFIX
-    ]
+    collection["fields"] = [field for field in collection["fields"] if field["name"] != "tags.level0" + EXACT_SUFFIX]
     transport = FakeTransport([{"collection_name": LIVE}, collection])
 
     report = _adapter(transport=transport).drift()
@@ -542,9 +540,7 @@ def test_drift_reports_a_matching_collection_in_sync():
     adapter = _adapter()
     transport = FakeTransport([{"collection_name": LIVE}, _collection(adapter)])
 
-    assert _adapter(transport=transport).drift() == IndexDrift(
-        "studio_content", 1, DriftStatus.IN_SYNC, live_version=1
-    )
+    assert _adapter(transport=transport).drift() == IndexDrift("studio_content", 1, DriftStatus.IN_SYNC, live_version=1)
 
 
 def test_drift_names_the_fields_reconcile_would_change_without_patching():

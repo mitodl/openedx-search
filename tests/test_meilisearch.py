@@ -275,9 +275,7 @@ def test_drift_names_the_settings_that_differ_without_patching():
 
     report = _adapter(transport=transport).drift()
 
-    assert report == IndexDrift(
-        "studio_content", 1, DriftStatus.SETTINGS, ("rankingRules", "sortableAttributes")
-    )
+    assert report == IndexDrift("studio_content", 1, DriftStatus.SETTINGS, ("rankingRules", "sortableAttributes"))
     assert [method for method, _ in transport.paths()] == ["GET", "GET"]
 
 

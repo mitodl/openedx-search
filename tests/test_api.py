@@ -43,8 +43,7 @@ from openedx_search.api import (
 )
 from openedx_search.config import BackendNotFound, get_rebuild_cache
 from openedx_search.registry import UseCaseNotRegistered, register_use_case
-from tests.fakes import FakeAdapter
-from tests.fakes import SIMPLE_REGISTRATION
+from tests.fakes import SIMPLE_REGISTRATION, FakeAdapter
 from tests.fixtures import STUDIO_COURSE
 
 

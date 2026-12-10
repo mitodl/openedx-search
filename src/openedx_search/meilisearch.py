@@ -109,14 +109,10 @@ class MeilisearchAdapter(Adapter):
             ),
             key=lambda entry: (entry[0] is None, entry[0] or 0, entry[1]),
         )
-        filterable = ["id"] + [
-            field.name for field in self.schema.fields if field.capabilities.filterable
-        ]
+        filterable = ["id"] + [field.name for field in self.schema.fields if field.capabilities.filterable]
         # Meilisearch returns sortableAttributes sorted, so declaring them in
         # any other order would read as drift on every reconcile.
-        sortable = sorted(
-            field.name for field in self.schema.fields if field.capabilities.sortable
-        )
+        sortable = sorted(field.name for field in self.schema.fields if field.capabilities.sortable)
         return {
             "searchableAttributes": [entry[2] for entry in searchable],
             "filterableAttributes": list(dict.fromkeys(filterable)),
@@ -139,9 +135,7 @@ class MeilisearchAdapter(Adapter):
         if live_index is None:
             return IndexDrift(self.index, self.schema.version, DriftStatus.MISSING)
         if not _primary_key_matches(live_index):
-            return IndexDrift(
-                self.index, self.schema.version, DriftStatus.INCOMPATIBLE, ("primaryKey",)
-            )
+            return IndexDrift(self.index, self.schema.version, DriftStatus.INCOMPATIBLE, ("primaryKey",))
         differences = tuple(sorted(self._setting_differences(self.index)))
         status = DriftStatus.SETTINGS if differences else DriftStatus.IN_SYNC
         return IndexDrift(self.index, self.schema.version, status, differences)
