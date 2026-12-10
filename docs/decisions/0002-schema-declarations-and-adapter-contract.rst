@@ -410,7 +410,10 @@ can run. An incompatible index, or a change the engine refuses, does not stop
 the others, and once all are handled ``IncompatibleChange`` names every one,
 so ``migrate`` exits non-zero instead of leaving an index silently divergent.
 A deployment without ``OPENEDX_SEARCH_BACKENDS`` has not set up search, and
-the hook does nothing there.
+the hook does nothing there. Within a deployment that has, a use case that
+selects no backend (no ``OPENEDX_SEARCH_USE_CASE_BACKENDS`` entry and no
+``OPENEDX_SEARCH_DEFAULT_BACKEND``) has search turned off, so its index is
+logged and skipped. A selection naming an undeclared backend still fails.
 
 ``search`` is for maintenance and conformance, not the frontend search path:
 the browser queries the engine directly with a scoped credential, per ADR 0001

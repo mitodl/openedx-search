@@ -25,6 +25,7 @@ __all__ = [
     "get_backend_config",
     "get_rebuild_cache",
     "get_rebuild_window",
+    "selected_backend_name",
 ]
 
 KNOWN_KEYS = frozenset({"engine", "url", "api_key", "search_api_key", "public_url"})
@@ -83,18 +84,14 @@ class BackendConfig:
                 raise ValueError("public_url must be a non-empty string")
 
 
-def get_backend_config(use_case: str | None = None) -> BackendConfig:
+def selected_backend_name(use_case: str | None = None) -> str | None:
     """
-    Resolve the backend for a use case.
+    Return the backend name a use case selects, or ``None`` when it selects none.
 
     Resolution order: the per-use-case override, then the deployment default.
-    Raises ``BackendNotConfigured`` when neither is set, and ``BackendNotFound``
-    when the selected entry is missing, incomplete, or has unknown keys.
+    Raises ``BackendNotConfigured`` or ``BackendNotFound`` when those settings
+    have the wrong type, since that is a mistake rather than a choice.
     """
-    backends = getattr(settings, "OPENEDX_SEARCH_BACKENDS", {}) or {}
-    if not isinstance(backends, Mapping):
-        raise BackendNotConfigured("OPENEDX_SEARCH_BACKENDS must be a mapping")
-
     overrides = getattr(settings, "OPENEDX_SEARCH_USE_CASE_BACKENDS", {}) or {}
     if not isinstance(overrides, Mapping):
         raise BackendNotConfigured("OPENEDX_SEARCH_USE_CASE_BACKENDS must be a mapping")
@@ -107,7 +104,22 @@ def get_backend_config(use_case: str | None = None) -> BackendConfig:
     if default_name is not None and not isinstance(default_name, str):
         raise BackendNotFound("OPENEDX_SEARCH_DEFAULT_BACKEND must be a backend name")
 
-    name = override or default_name
+    return override or default_name or None
+
+
+def get_backend_config(use_case: str | None = None) -> BackendConfig:
+    """
+    Resolve the backend for a use case.
+
+    Resolution order: the per-use-case override, then the deployment default.
+    Raises ``BackendNotConfigured`` when neither is set, and ``BackendNotFound``
+    when the selected entry is missing, incomplete, or has unknown keys.
+    """
+    backends = getattr(settings, "OPENEDX_SEARCH_BACKENDS", {}) or {}
+    if not isinstance(backends, Mapping):
+        raise BackendNotConfigured("OPENEDX_SEARCH_BACKENDS must be a mapping")
+
+    name = selected_backend_name(use_case)
     if not name:
         raise BackendNotConfigured(
             "No search backend is configured. Set OPENEDX_SEARCH_DEFAULT_BACKEND "
