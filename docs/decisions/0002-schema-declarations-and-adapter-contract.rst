@@ -289,9 +289,14 @@ while applying it. What counts as drift is per engine:
   ``enable_nested_fields`` is incompatible. A changed field is a drop and
   re-add that Typesense checks against the stored documents: it refuses a
   field that becomes required while some documents lack it, or a type the
-  stored values cannot be coerced to, and leaves the collection unchanged. A
-  field that becomes filterable gains a hidden digest companion that documents
-  written before the change lack until a same-version rebuild.
+  stored values cannot be coerced to. That request leaves its field unchanged,
+  while the changes reconcile sent before it stay applied. Typesense fills an
+  added field only from stored values, so a hidden field (a new ``__exact``
+  companion when a string becomes filterable or changes type) would be missing
+  from every document already in the collection, and filters on it would skip
+  them. A collection that holds documents reports that as incompatible, and the
+  change takes a schema version bump and rebuild. An empty collection gains it
+  in place.
 
 ``upsert`` and ``delete`` submit one bounded batch and return a
 ``WriteReceipt``. ``upsert`` takes one bounded batch, a sequence of documents.
