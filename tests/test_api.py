@@ -38,7 +38,7 @@ from openedx_search.api import (
     search,
     upsert,
 )
-from openedx_search.config import get_rebuild_cache
+from openedx_search.config import BackendNotFound, get_rebuild_cache
 from openedx_search.registry import UseCaseNotRegistered, register_use_case
 from tests.fakes import SIMPLE_REGISTRATION
 from tests.fixtures import STUDIO_COURSE
@@ -740,6 +740,29 @@ def test_reconcile_all_continues_past_a_refused_change(fake_adapter, monkeypatch
         reconcile_all()
 
     assert fake_adapter.calls.count(("reconcile",)) == 2
+
+
+def test_reconcile_all_skips_a_use_case_that_selects_no_backend(fake_adapter, caplog):
+    """A use case with no override and no default has search turned off, so its index is left alone."""
+    register_use_case(replace(SIMPLE_REGISTRATION, use_case="second", index="second_index"))
+    fake_adapter.drift_status = DriftStatus.MISSING
+
+    with override_settings(OPENEDX_SEARCH_DEFAULT_BACKEND=None, OPENEDX_SEARCH_USE_CASE_BACKENDS={"second": "default"}):
+        with caplog.at_level(logging.INFO, logger="openedx_search.api"):
+            reports = reconcile_all()
+
+    assert len(reports) == 1
+    assert fake_adapter.calls.count(("drift",)) == 1
+    assert "Use case simple selects no search backend; not reconciling index simple_index" in caplog.text
+
+
+def test_reconcile_all_fails_on_an_undeclared_backend(fake_adapter):
+    """Naming a backend that is not declared is a mistake, not a choice to turn search off."""
+    with override_settings(OPENEDX_SEARCH_DEFAULT_BACKEND="typo"):
+        with pytest.raises(BackendNotFound, match="'typo' is not declared"):
+            reconcile_all()
+
+    assert fake_adapter.calls == []
 
 
 def test_reconcile_all_rejects_an_unsupported_schema(fake_adapter, monkeypatch):

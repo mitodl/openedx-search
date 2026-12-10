@@ -36,7 +36,13 @@ from .adapters import (
     get_adapter,
     normalize_filter_expression,
 )
-from .config import REBUILD_LEASE_SECONDS, get_backend_config, get_rebuild_cache, get_rebuild_window
+from .config import (
+    REBUILD_LEASE_SECONDS,
+    get_backend_config,
+    get_rebuild_cache,
+    get_rebuild_window,
+    selected_backend_name,
+)
 from .documents import DocumentError, validate_documents
 from .filters import validate_filter_fields
 from .registry import get_registration, iter_registrations
@@ -467,11 +473,24 @@ def reconcile_all() -> tuple[IndexDrift, ...]:
     ``IncompatibleChange`` names all of them, so a deploy fails instead of
     leaving them divergent.
 
-    Returns each index's drift as found before reconciling.
+    A use case that selects no backend (no per-use-case override and no
+    default) has search turned off, so it is logged and skipped. A selection
+    that names an undeclared backend still raises, because that is a typo
+    rather than a choice.
+
+    Returns each index's drift as found before reconciling, for the use cases
+    that select a backend.
     """
     reports = []
     failures = []
     for registration in iter_registrations():
+        if selected_backend_name(registration.use_case) is None:
+            log.info(
+                "Use case %s selects no search backend; not reconciling index %s",
+                registration.use_case,
+                registration.index,
+            )
+            continue
         adapter = get_adapter(registration)
         adapter.validate_schema()
         report = adapter.drift()

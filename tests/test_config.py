@@ -12,6 +12,7 @@ from openedx_search.config import (
     get_backend_config,
     get_rebuild_cache,
     get_rebuild_window,
+    selected_backend_name,
 )
 
 MEILISEARCH = {
@@ -58,6 +59,23 @@ def test_use_case_override_wins():
     ):
         assert get_backend_config("forum").engine == "typesense"
         assert get_backend_config("studio_course").engine == "meilisearch"
+
+
+@pytest.mark.parametrize(
+    ("default", "overrides", "expected"),
+    [
+        ("default", {}, "default"),
+        ("default", {"forum": "typesense"}, "typesense"),
+        (None, {"forum": "typesense"}, "typesense"),
+        (None, {"studio_course": "typesense"}, None),
+        ("", {}, None),
+        ("missing", {}, "missing"),
+    ],
+)
+def test_selected_backend_name(default, overrides, expected):
+    """The override wins, then the default; selecting nothing is None, and the name is not checked."""
+    with override_settings(OPENEDX_SEARCH_DEFAULT_BACKEND=default, OPENEDX_SEARCH_USE_CASE_BACKENDS=overrides):
+        assert selected_backend_name("forum") == expected
 
 
 def test_unknown_backend_raises():
