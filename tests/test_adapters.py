@@ -29,7 +29,7 @@ def test_adapter_exposes_its_registration():
 
 def test_credential_scope_defaults_to_no_filters():
     """A scope without tenant filters is valid."""
-    assert not CredentialScope().filters
+    assert not CredentialScope(unrestricted=True).filters
 
 
 def test_credential_scope_holds_tenant_filters():

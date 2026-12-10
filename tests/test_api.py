@@ -51,7 +51,7 @@ def batch_source(*batches, unit="simple"):
 
 def test_mint_credential_delegates(fake_adapter):
     """The scope and lifetime reach the adapter and its credential is returned."""
-    scope = CredentialScope(filters=(FilterGroup((FilterTerm("org", ("openedx",)),)),))
+    scope = CredentialScope(filters=(FilterGroup((FilterTerm("id", ("block-1",)),)),))
 
     credential = mint_credential("simple", scope, timedelta(hours=1))
 
@@ -63,8 +63,8 @@ def test_mint_credential_delegates(fake_adapter):
     ("scope", "expires_in", "message"),
     [
         ((), timedelta(hours=1), "CredentialScope"),
-        (CredentialScope(), 3600, "timedelta"),
-        (CredentialScope(), timedelta(0), "must be positive"),
+        (CredentialScope(unrestricted=True), 3600, "timedelta"),
+        (CredentialScope(unrestricted=True), timedelta(0), "must be positive"),
     ],
 )
 def test_mint_credential_rejects_invalid_arguments(fake_adapter, scope, expires_in, message):
@@ -78,7 +78,7 @@ def test_mint_credential_rejects_invalid_arguments(fake_adapter, scope, expires_
 def test_mint_credential_unknown_use_case():
     """The registration must exist."""
     with pytest.raises(UseCaseNotRegistered):
-        mint_credential("missing", CredentialScope(), timedelta(hours=1))
+        mint_credential("missing", CredentialScope(unrestricted=True), timedelta(hours=1))
 
 
 def test_upsert_validates_and_sends_the_batch(fake_adapter):
