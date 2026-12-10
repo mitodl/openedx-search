@@ -14,6 +14,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from enum import StrEnum
 from typing import Any
 
 from .config import BackendConfig, get_backend_config
@@ -30,6 +31,7 @@ __all__ = [
     "DocumentBatch",
     "FilterExpression",
     "FilterGroup",
+    "FilterOperator",
     "FilterTerm",
     "FilterValue",
     "PrimaryKey",
@@ -64,19 +66,53 @@ class WriteFailed(AdapterError):
     """The engine reported a failed write."""
 
 
+class FilterOperator(StrEnum):
+    """
+    How a term compares its field to its values.
+
+    ``IN`` matches any listed value, and ``EQ`` matches one value; both are
+    exact membership, and adapters render each in their own syntax. The four
+    comparisons take exactly one value and match documents whose field is
+    ordered against it, for example ``start_date <= <mint time>`` for a
+    release-date cutoff.
+    """
+
+    IN = "in"
+    EQ = "="
+    LE = "<="
+    LT = "<"
+    GE = ">="
+    GT = ">"
+
+
+_SINGLE_VALUE_OPERATORS = frozenset({
+    FilterOperator.EQ,
+    FilterOperator.LE,
+    FilterOperator.LT,
+    FilterOperator.GE,
+    FilterOperator.GT,
+})
+_RANGE_OPERATORS = frozenset({FilterOperator.LE, FilterOperator.LT, FilterOperator.GE, FilterOperator.GT})
+
+
 @dataclass(frozen=True)
 class FilterTerm:
-    """One exact-match filter clause."""
+    """One filter clause: exact matches with ``IN``, or one ordered comparison."""
 
     field: str
     values: tuple[FilterValue, ...]
+    operator: FilterOperator = FilterOperator.IN
 
     def __post_init__(self) -> None:
-        """Validate the field path and the filter values."""
+        """Validate the field path, the operator and the filter values."""
         if not isinstance(self.field, str):
             raise TypeError("filter field must be a string")
         if not FIELD_NAME_PATTERN.match(self.field):
             raise ValueError(f"invalid filter field {self.field!r}")
+        try:
+            operator = FilterOperator(self.operator)
+        except ValueError as exc:
+            raise ValueError(f"invalid filter operator {self.operator!r}") from exc
         if isinstance(self.values, (str, bytes)):
             raise TypeError("filter values must be a sequence, not a string")
         if isinstance(self.values, Mapping):
@@ -97,7 +133,14 @@ class FilterTerm:
                     raise ValueError("filter values must not be empty")
             elif not isinstance(value, (bool, int, float)):
                 raise TypeError(f"invalid filter value {value!r}")
+
+        if operator in _SINGLE_VALUE_OPERATORS:
+            if len(values) != 1:
+                raise ValueError(f"a {operator.value} term takes exactly one value")
+        if operator in _RANGE_OPERATORS and isinstance(values[0], (str, bool)):
+            raise TypeError(f"a {operator.value} term needs a number or a datetime")
         object.__setattr__(self, "values", values)
+        object.__setattr__(self, "operator", operator)
 
 
 @dataclass(frozen=True)
