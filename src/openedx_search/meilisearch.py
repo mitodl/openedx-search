@@ -111,9 +111,11 @@ class MeilisearchAdapter(Adapter):
         filterable = ["id"] + [
             field.name for field in self.schema.fields if field.capabilities.filterable
         ]
-        sortable = [
+        # Meilisearch returns sortableAttributes sorted, so declaring them in
+        # any other order would read as drift on every reconcile.
+        sortable = sorted(
             field.name for field in self.schema.fields if field.capabilities.sortable
-        ]
+        )
         return {
             "searchableAttributes": [entry[2] for entry in searchable],
             "filterableAttributes": list(dict.fromkeys(filterable)),
