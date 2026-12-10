@@ -9,6 +9,8 @@ from openedx_search.adapters import (
     Adapter,
     CredentialScope,
     DocumentBatch,
+    DriftStatus,
+    IndexDrift,
     RebuildTarget,
     ReconcileResult,
     SearchCredential,
@@ -27,9 +29,15 @@ class FakeAdapter(Adapter):
         """Store the registration, backend and an empty call log."""
         super().__init__(registration, backend)
         self.calls: list[tuple[Any, ...]] = []
+        self.drift_status = DriftStatus.IN_SYNC
 
     def validate_schema(self) -> None:
         """Accept every schema."""
+
+    def drift(self) -> IndexDrift:
+        """Record the comparison and report ``drift_status``."""
+        self.calls.append(("drift",))
+        return IndexDrift(index=self.index, version=self.schema.version, status=self.drift_status)
 
     def reconcile(self) -> ReconcileResult:
         """Record the reconcile and report no change."""

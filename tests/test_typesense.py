@@ -14,9 +14,12 @@ from django.test import override_settings
 from openedx_search.adapters import (
     AdapterError,
     CredentialScope,
+    DriftStatus,
     FilterGroup,
     FilterOperator,
     FilterTerm,
+    IncompatibleChange,
+    IndexDrift,
     RebuildTarget,
     SearchCredential,
     SearchQuery,
@@ -457,8 +460,90 @@ def test_reconcile_refuses_to_change_nested_fields():
     adapter = _adapter()
     transport = FakeTransport([{"collection_name": LIVE}, _collection(adapter, enable_nested_fields=False)])
 
-    with pytest.raises(AdapterError, match="rebuild the index"):
+    with pytest.raises(IncompatibleChange, match="rebuild the index"):
         _adapter(transport=transport).reconcile()
+
+
+def test_reconcile_fails_when_typesense_refuses_a_field_change():
+    """Typesense refuses a change the stored documents do not fit; the earlier ones stay applied."""
+    adapter = _adapter()
+    collection = _collection(adapter)
+    collection["fields"] = [
+        {**field, "facet": False} if field["name"] == "org" else field
+        for field in collection["fields"]
+        if field["name"] != "description"
+    ]
+    refused = TransportError("engine returned HTTP 400", status=400)
+    transport = FakeTransport([{"collection_name": LIVE}, collection, {}, refused])
+
+    with pytest.raises(IncompatibleChange, match="refused to change description .* after 1 of 2 changes"):
+        _adapter(transport=transport).reconcile()
+
+
+def test_reconcile_propagates_other_patch_failures():
+    """Only a 400 is a refused change; an unavailable engine surfaces as itself."""
+    adapter = _adapter()
+    collection = _collection(adapter)
+    collection["fields"] = [field for field in collection["fields"] if field["name"] != "description"]
+    failure = TransportError("engine returned HTTP 503", status=503)
+    transport = FakeTransport([{"collection_name": LIVE}, collection, failure])
+
+    with pytest.raises(TransportError) as raised:
+        _adapter(transport=transport).reconcile()
+
+    assert not isinstance(raised.value, IncompatibleChange)
+
+
+def test_drift_reports_a_missing_index():
+    """No alias and no collection is what reconcile creates."""
+    transport = FakeTransport([_missing(), _missing()])
+
+    assert _adapter(transport=transport).drift() == IndexDrift("studio_content", 1, DriftStatus.MISSING)
+
+
+def test_drift_reports_another_schema_version_as_a_rebuild():
+    """The live version comes from the collection the alias points at."""
+    transport = FakeTransport([{"collection_name": "studio_content_v2_abc"}])
+
+    assert _adapter(transport=transport).drift() == IndexDrift(
+        "studio_content", 1, DriftStatus.REBUILD_REQUIRED, live_version=2
+    )
+
+
+def test_drift_reports_a_matching_collection_in_sync():
+    """A collection with the rendered fields is in sync."""
+    adapter = _adapter()
+    transport = FakeTransport([{"collection_name": LIVE}, _collection(adapter)])
+
+    assert _adapter(transport=transport).drift() == IndexDrift(
+        "studio_content", 1, DriftStatus.IN_SYNC, live_version=1
+    )
+
+
+def test_drift_names_the_fields_reconcile_would_change_without_patching():
+    """Changed, removed and new fields are reported; nothing is written."""
+    adapter = _adapter()
+    collection = _collection(adapter)
+    fields = [field for field in collection["fields"] if field["name"] != "description"]
+    fields = [{**field, "facet": False} if field["name"] == "org" else field for field in fields]
+    fields.append({"name": "legacy", "type": "string", "index": True, "optional": True})
+    collection["fields"] = fields
+    transport = FakeTransport([{"collection_name": LIVE}, collection])
+
+    report = _adapter(transport=transport).drift()
+
+    assert report == IndexDrift("studio_content", 1, DriftStatus.SETTINGS, ("description", "legacy", "org"), 1)
+    assert [method for method, _ in transport.paths()] == ["GET", "GET"]
+
+
+def test_drift_reports_nested_fields_as_incompatible():
+    """``enable_nested_fields`` cannot change on an existing collection."""
+    adapter = _adapter()
+    transport = FakeTransport([{"collection_name": LIVE}, _collection(adapter, enable_nested_fields=False)])
+
+    assert _adapter(transport=transport).drift() == IndexDrift(
+        "studio_content", 1, DriftStatus.INCOMPATIBLE, ("enable_nested_fields",), 1
+    )
 
 
 def test_reconcile_rejects_an_alias_to_a_missing_collection():

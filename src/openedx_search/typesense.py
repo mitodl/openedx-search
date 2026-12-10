@@ -66,10 +66,13 @@ from .adapters import (
     AdapterError,
     CredentialScope,
     DocumentBatch,
+    DriftStatus,
     FilterExpression,
     FilterOperator,
     FilterTerm,
     FilterValue,
+    IncompatibleChange,
+    IndexDrift,
     PrimaryKey,
     RebuildTarget,
     ReconcileResult,
@@ -239,6 +242,41 @@ class TypesenseAdapter(Adapter):
             groups.append("(" + " || ".join(terms) + ")")
         return " && ".join(groups)
 
+    def drift(self) -> IndexDrift:
+        """
+        Compare the live collection with the schema without changing it.
+
+        The live version comes from the name of the collection the alias points
+        at, so a collection of another version needs a rebuild. A collection
+        update accepts only ``fields``, ``metadata`` and ``synonym_sets``, so a
+        different ``enable_nested_fields`` cannot change in place. A changed
+        field is a drop and re-add that Typesense checks against the stored
+        documents. ``SETTINGS`` lists what ``reconcile`` will request, and the
+        engine can still refuse it.
+        """
+        live = self._live_collection()
+        if live is None:
+            return IndexDrift(self.index, self.schema.version, DriftStatus.MISSING)
+        live_version = self._version_of(live)
+        if live_version != self.schema.version:
+            return IndexDrift(
+                self.index, self.schema.version, DriftStatus.REBUILD_REQUIRED, live_version=live_version
+            )
+        collection = self._live_description(live)
+        if not self._nested_matches(collection):
+            return IndexDrift(
+                self.index,
+                self.schema.version,
+                DriftStatus.INCOMPATIBLE,
+                ("enable_nested_fields",),
+                live_version,
+            )
+        names = tuple(
+            sorted({field["name"] for change in self._field_changes(collection.get("fields")) for field in change})
+        )
+        status = DriftStatus.SETTINGS if names else DriftStatus.IN_SYNC
+        return IndexDrift(self.index, self.schema.version, status, names, live_version)
+
     def reconcile(self) -> ReconcileResult:
         """
         Create the collection and alias when missing and apply drifted fields.
@@ -248,6 +286,11 @@ class TypesenseAdapter(Adapter):
         field the schema no longer declares is dropped. A live collection of
         another schema version is left alone: ADR 0002 keeps readers on the old
         index until the migration's rebuild commits.
+
+        Typesense refuses a field change the stored documents do not fit, such
+        as a required field some documents lack or a string field becoming
+        numeric. That raises ``IncompatibleChange``; the changes sent before it
+        stay applied, because each one is its own request.
         """
         live = self._live_collection()
         result = ReconcileResult(index=self.index, version=self.schema.version, changed=False)
@@ -268,14 +311,23 @@ class TypesenseAdapter(Adapter):
             )
             return result
 
-        collection = self._collection(live)
-        if collection is None:
-            raise AdapterError(f"alias {self.index!r} points at missing collection {live!r}")
-        if bool(collection.get("enable_nested_fields")) != self._nested:
-            raise AdapterError(f"collection {live!r} cannot change enable_nested_fields; rebuild the index")
+        collection = self._live_description(live)
+        if not self._nested_matches(collection):
+            raise IncompatibleChange(
+                f"collection {live!r} cannot change enable_nested_fields; rebuild the index"
+            )
         changes = self._field_changes(collection.get("fields"))
-        for change in changes:
-            self._transport.request("PATCH", f"/collections/{_quote(live)}", body={"fields": change})
+        for applied, change in enumerate(changes):
+            try:
+                self._transport.request("PATCH", f"/collections/{_quote(live)}", body={"fields": change})
+            except TransportError as error:
+                if error.status != 400:
+                    raise
+                names = ", ".join(sorted({field["name"] for field in change}))
+                raise IncompatibleChange(
+                    f"Typesense refused to change {names} on collection {live!r} after {applied} of "
+                    f"{len(changes)} changes; bump the schema version and rebuild the index"
+                ) from error
         added_hidden = sorted(
             field["name"]
             for change in changes
@@ -600,6 +652,17 @@ class TypesenseAdapter(Adapter):
         if added:
             changes.append(added)
         return changes
+
+    def _live_description(self, live: str) -> Mapping[str, Any]:
+        """Return the description of the collection the alias points at."""
+        collection = self._collection(live)
+        if collection is None:
+            raise AdapterError(f"alias {self.index!r} points at missing collection {live!r}")
+        return collection
+
+    def _nested_matches(self, collection: Mapping[str, Any]) -> bool:
+        """Whether the collection's ``enable_nested_fields`` is what the schema needs."""
+        return bool(collection.get("enable_nested_fields")) == self._nested
 
     def _version_of(self, collection: str) -> int:
         """Return the schema version in a collection name this adapter created."""

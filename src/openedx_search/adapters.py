@@ -29,11 +29,14 @@ __all__ = [
     "CredentialScope",
     "Document",
     "DocumentBatch",
+    "DriftStatus",
     "FilterExpression",
     "FilterGroup",
     "FilterOperator",
     "FilterTerm",
     "FilterValue",
+    "IncompatibleChange",
+    "IndexDrift",
     "PrimaryKey",
     "RebuildTarget",
     "ReconcileResult",
@@ -60,6 +63,15 @@ class AdapterError(RuntimeError):
 
 class UnsupportedSchema(AdapterError):
     """The adapter cannot represent part of the declared schema."""
+
+
+class IncompatibleChange(AdapterError):
+    """
+    The live index differs from the schema in a way the engine cannot change in place.
+
+    The schema's version is unchanged, so ``reconcile`` cannot leave the
+    difference for a migration. Bump the schema version and rebuild.
+    """
 
 
 class WriteFailed(AdapterError):
@@ -316,6 +328,37 @@ class ReconcileResult:
     changed: bool = False
 
 
+class DriftStatus(StrEnum):
+    """How a live index compares with the declared schema."""
+
+    IN_SYNC = "in_sync"
+    MISSING = "missing"
+    SETTINGS = "settings"
+    REBUILD_REQUIRED = "rebuild_required"
+    INCOMPATIBLE = "incompatible"
+
+
+@dataclass(frozen=True)
+class IndexDrift:
+    """
+    A read-only comparison of one live index with its declared schema.
+
+    ``MISSING`` and ``SETTINGS`` are what ``reconcile`` fixes in place:
+    ``differences`` names the settings or fields it would change.
+    ``REBUILD_REQUIRED`` means the live index serves ``live_version``, another
+    schema version, and only a rebuild replaces it. ``INCOMPATIBLE`` means the
+    version matches but ``differences`` cannot change in place, so
+    ``reconcile`` raises ``IncompatibleChange``. ``live_version`` is ``None``
+    when the index is missing or the engine does not record the version.
+    """
+
+    index: str
+    version: int
+    status: DriftStatus
+    differences: tuple[str, ...] = ()
+    live_version: int | None = None
+
+
 @dataclass(frozen=True)
 class SearchQuery:
     """
@@ -398,12 +441,18 @@ class Adapter(ABC):
         """Raise ``UnsupportedSchema`` when the adapter cannot represent ``self.schema``."""
 
     @abstractmethod
+    def drift(self) -> IndexDrift:
+        """Compare the live index with ``self.schema`` without changing anything."""
+
+    @abstractmethod
     def reconcile(self) -> ReconcileResult:
         """
         Create the index if needed and apply the differences it can fix in place.
 
         It never reindexes documents, so a schema version change needs
-        ``rebuild``. ``changed`` is true only when it applied something.
+        ``rebuild``. ``changed`` is true only when it applied something. A
+        difference the engine cannot change in place at the same schema
+        version raises ``IncompatibleChange``.
         """
 
     @abstractmethod
