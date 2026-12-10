@@ -150,6 +150,7 @@ Each adapter implements ``openedx_search.adapters.Adapter``:
 ::
 
     validate_schema()                                      -> None or raises UnsupportedSchema
+    drift()                                                -> IndexDrift
     reconcile()                                            -> ReconcileResult
     begin_rebuild(target)                                  -> None
     commit_rebuild(target)                                 -> None
@@ -266,6 +267,32 @@ change requires the explicit rebuild in section 4. The adapter owns the
 mechanics (Meilisearch PATCH and reindex, Typesense new collection plus alias).
 Lossy edges are reported by ``validate_schema`` or ``reconcile``, never dropped.
 
+``drift()`` is the read-only half of ``reconcile``. It returns an
+``IndexDrift`` with one status: ``in_sync``; ``missing``; ``settings``, with the
+settings or fields ``reconcile`` would change; ``rebuild_required``, when the
+live index serves another schema version; or ``incompatible``, when the version
+matches but a difference cannot change in place. ``reconcile`` raises
+``IncompatibleChange`` for the last case, and for a change the engine refuses
+while applying it. What counts as drift is per engine:
+
+* Meilisearch compares the rendered ``searchableAttributes``,
+  ``filterableAttributes``, ``sortableAttributes`` and ``rankingRules`` and the
+  primary key. Every rendered setting changes in place, and Meilisearch
+  reindexes its stored documents itself. The primary key does not: Meilisearch
+  refuses to change it once an index has one. An index records no schema
+  version (Meilisearch 1.56 describes an index by its uid, primary key and
+  timestamps only, and a swap keeps the logical uid), so ``live_version`` is
+  unknown and a version bump shows up only as the settings it changes.
+* Typesense reads the live version from the name of the collection the alias
+  points at. A collection update accepts only ``fields``, ``metadata`` and
+  ``synonym_sets`` (Typesense 30.2 refuses anything else), so a different
+  ``enable_nested_fields`` is incompatible. A changed field is a drop and
+  re-add that Typesense checks against the stored documents: it refuses a
+  field that becomes required while some documents lack it, or a type the
+  stored values cannot be coerced to, and leaves the collection unchanged. A
+  field that becomes filterable gains a hidden digest companion that documents
+  written before the change lack until a same-version rebuild.
+
 ``upsert`` and ``delete`` submit one bounded batch and return a
 ``WriteReceipt``. ``upsert`` takes one bounded batch, a sequence of documents.
 ``delete`` takes ``primary_keys`` values of the required string ``id`` field
@@ -357,7 +384,19 @@ returns one ``IndexStatus`` per registration with the logical index, schema
 version, backend and active rebuild target. ``reconcile(use_case)`` creates
 missing indexes, applies the declared settings and returns the adapter's
 ``ReconcileResult``; its ``changed`` flag reports whether anything drifted. A
-consumer can wrap both in its own management command or task.
+consumer can wrap both in its own management command or task. ``drift(use_case)``
+returns the adapter's ``IndexDrift`` without changing the index.
+
+``reconcile_all()`` is the deploy step, and the library runs it from
+``post_migrate``, so every ``migrate`` reconciles every registered index. It
+calls ``validate_schema`` and ``drift`` for each, reconciles a missing or
+drifted index, and logs an index that needs a rebuild without touching it: the
+deploy that ships a new version has to succeed before the migration's rebuild
+can run. An incompatible index, or a change the engine refuses, does not stop
+the others, and once all are handled ``IncompatibleChange`` names every one,
+so ``migrate`` exits non-zero instead of leaving an index silently divergent.
+A deployment without ``OPENEDX_SEARCH_BACKENDS`` has not set up search, and
+the hook does nothing there.
 
 ``search`` is for maintenance and conformance, not the frontend search path:
 the browser queries the engine directly with a scoped credential, per ADR 0001
