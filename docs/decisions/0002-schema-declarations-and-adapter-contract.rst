@@ -388,7 +388,10 @@ consumer can wrap both in its own management command or task. ``drift(use_case)`
 returns the adapter's ``IndexDrift`` without changing the index.
 
 ``reconcile_all()`` is the deploy step, and the library runs it from
-``post_migrate``, so every ``migrate`` reconciles every registered index. It
+``post_migrate``, so every ``migrate`` of the default database reconciles every
+registered index. ``post_migrate`` also fires for ``migrate --database`` of
+another database and from ``flush``, which test teardown calls; the indexes do
+not depend on the database, so the hook ignores those. It
 calls ``validate_schema`` and ``drift`` for each, reconciles a missing or
 drifted index, and logs an index that needs a rebuild without touching it: the
 deploy that ships a new version has to succeed before the migration's rebuild
