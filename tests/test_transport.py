@@ -2,6 +2,7 @@
 
 import io
 import json
+from http.client import IncompleteRead
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -172,6 +173,37 @@ def test_url_must_be_a_plain_http_endpoint(monkeypatch, url):
 
     with pytest.raises(ValueError):
         HTTPTransport(url, {"Authorization": "Bearer secret"})
+
+
+class _TruncatedBody(io.BytesIO):
+    """A body whose connection drops partway through."""
+
+    def read(self, *args):
+        """Fail the way http.client does when the engine closes the connection early."""
+        raise IncompleteRead(b"{", 10)
+
+
+def test_truncated_response_is_a_retryable_transport_error(monkeypatch):
+    """A dropped connection mid-body surfaces as a transport failure, not an http.client exception."""
+    transport, _ = _transport(monkeypatch, b"")
+    monkeypatch.setattr(_Response, "read", _TruncatedBody.read)
+
+    with pytest.raises(TransportError) as excinfo:
+        transport.request("GET", "/indexes")
+
+    assert excinfo.value.retryable
+
+
+def test_truncated_error_body_still_reports_the_status(monkeypatch):
+    """A dropped connection while reading an error body keeps the HTTP status and drops the detail."""
+    error = HTTPError("http://engine/x", 400, "Bad Request", {}, _TruncatedBody(b""))
+    transport, _ = _transport(monkeypatch, error)
+
+    with pytest.raises(TransportError) as excinfo:
+        transport.request("GET", "/x")
+
+    assert excinfo.value.status == 400
+    assert excinfo.value.detail is None
 
 
 def test_transport_failure_is_retryable(monkeypatch):
