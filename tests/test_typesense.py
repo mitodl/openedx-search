@@ -15,6 +15,7 @@ from openedx_search.adapters import (
     AdapterError,
     CredentialScope,
     FilterGroup,
+    FilterOperator,
     FilterTerm,
     RebuildTarget,
     SearchCredential,
@@ -810,6 +811,31 @@ def test_render_filter_keeps_group_and_term_precedence():
     )
 
 
+def test_render_filter_renders_equality_as_one_value_membership():
+    """EQ is IN with one value, so strings still match on their digests."""
+    expression = (
+        FilterGroup((FilterTerm("org", ("openedx",), FilterOperator.EQ),)),
+        FilterGroup((FilterTerm("access_id", (3,), "="), FilterTerm("id", ("x",), FilterOperator.EQ))),
+    )
+
+    assert _adapter(FILTERABLE).render_filter(expression) == (
+        f"(org__exact:=[`{sha('openedx')}`]) && (access_id:=[3] || id:=[`x`])"
+    )
+
+
+def test_render_filter_renders_ordered_comparisons():
+    """A comparison reaches the engine as one, with a datetime as POSIX seconds."""
+    expression = (
+        FilterGroup((FilterTerm("modified", (MOMENT,), FilterOperator.LE),)),
+        FilterGroup((FilterTerm("access_id", (2,), FilterOperator.GT), FilterTerm("score", (1.5,), FilterOperator.LT))),
+        FilterGroup((FilterTerm("access_id", (7,), FilterOperator.GE),)),
+    )
+
+    assert _adapter(FILTERABLE).render_filter(expression) == (
+        f"(modified:<={MOMENT_SECONDS}) && (access_id:>2 || score:<1.5) && (access_id:>=7)"
+    )
+
+
 @pytest.mark.parametrize(
     "term, message",
     [
@@ -817,6 +843,9 @@ def test_render_filter_keeps_group_and_term_precedence():
         (FilterTerm("title", ("x",)), "not filterable"),
         (FilterTerm("org", (1,)), "takes string filter values"),
         (FilterTerm("id", ("a`b",)), "backtick"),
+        (FilterTerm("org", (1,), FilterOperator.GE), "cannot be compared with >="),
+        (FilterTerm("published", (1,), FilterOperator.LT), "cannot be compared with <"),
+        (FilterTerm("id", (1,), FilterOperator.LE), "cannot be compared with <="),
     ],
 )
 def test_render_filter_refuses_what_it_cannot_match_exactly(term, message):

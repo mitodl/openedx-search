@@ -67,6 +67,7 @@ from .adapters import (
     CredentialScope,
     DocumentBatch,
     FilterExpression,
+    FilterOperator,
     FilterTerm,
     FilterValue,
     PrimaryKey,
@@ -98,6 +99,8 @@ log = logging.getLogger(__name__)
 
 EXACT_SUFFIX = "__exact"
 INDEX_FIELD = "__index"
+MEMBERSHIP_OPERATORS = frozenset({FilterOperator.IN, FilterOperator.EQ})
+ORDERED_FIELD_TYPES = frozenset({FieldType.INT32, FieldType.INT64, FieldType.FLOAT, FieldType.DATETIME})
 
 # Typesense ranks query_by_weights into 16 levels; more fields would tie.
 MAX_SEARCHABLE_FIELDS = 16
@@ -489,8 +492,16 @@ class TypesenseAdapter(Adapter):
         return ",".join(name + EXACT_SUFFIX for name in sorted(self._exact_fields()))
 
     def _render_term(self, term: FilterTerm) -> str:
-        """Render one term on ``id``, a digest companion or a plain field."""
+        """
+        Render one term on ``id``, a digest companion or a plain field.
+
+        ``EQ`` is ``IN`` with one value. An ordered comparison only has a
+        meaning on a numeric or datetime field, so on any other field it is
+        refused here rather than left for the engine.
+        """
         if term.field == "id":
+            if term.operator not in MEMBERSHIP_OPERATORS:
+                raise AdapterError(f"field 'id' cannot be compared with {term.operator.value}")
             return f"id:=[{','.join(_literal(value) for value in term.values)}]"
         try:
             field = self.schema.field(term.field)
@@ -498,6 +509,10 @@ class TypesenseAdapter(Adapter):
             raise AdapterError(f"field {term.field!r} is not declared") from None
         if not field.capabilities.filterable:
             raise AdapterError(f"field {term.field!r} is not filterable")
+        if term.operator not in MEMBERSHIP_OPERATORS:
+            if field.type not in ORDERED_FIELD_TYPES:
+                raise AdapterError(f"field {term.field!r} cannot be compared with {term.operator.value}")
+            return f"{term.field}:{term.operator.value}{_literal(term.values[0])}"
         if term.field not in self._exact_fields():
             return f"{term.field}:=[{','.join(_literal(value) for value in term.values)}]"
         digests = []
