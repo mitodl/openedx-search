@@ -628,4 +628,5 @@ def mint_credential(
     if expires_in <= timedelta(0):
         raise ValueError("expires_in must be positive")
     registration = get_registration(use_case)
+    validate_filter_fields(registration.schema, scope.filters)
     return get_adapter(registration).mint_credential(scope, expires_in)

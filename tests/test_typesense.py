@@ -1115,7 +1115,7 @@ def test_mint_credential_always_binds_the_index(monkeypatch):
     monkeypatch.setattr("openedx_search.typesense._now", lambda: MOMENT)
     adapter = _adapter(_registration(Field("title", FieldType.STRING)), search_api_key=SEARCH_KEY)
 
-    credential = adapter.mint_credential(CredentialScope(), timedelta(seconds=60))
+    credential = adapter.mint_credential(CredentialScope(unrestricted=True), timedelta(seconds=60))
 
     assert _embedded(credential.api_key) == {
         "expires_at": MOMENT_SECONDS + 60,
@@ -1129,7 +1129,7 @@ def test_mint_credential_expires_after_the_requested_lifetime():
     before = int(datetime.now(UTC).timestamp())
     adapter = _adapter(_registration(Field("title", FieldType.STRING)), search_api_key=SEARCH_KEY)
 
-    credential = adapter.mint_credential(CredentialScope(), timedelta(hours=1))
+    credential = adapter.mint_credential(CredentialScope(unrestricted=True), timedelta(hours=1))
 
     assert before + 3600 <= _embedded(credential.api_key)["expires_at"] <= before + 3601
 
@@ -1137,7 +1137,7 @@ def test_mint_credential_expires_after_the_requested_lifetime():
 def test_mint_credential_requires_a_search_key():
     """Typesense refuses a scoped key derived from the write key."""
     with pytest.raises(AdapterError, match="search_api_key"):
-        _adapter().mint_credential(CredentialScope(), timedelta(minutes=5))
+        _adapter().mint_credential(CredentialScope(unrestricted=True), timedelta(minutes=5))
 
 
 def test_register_resolves_the_adapter():

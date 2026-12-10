@@ -59,7 +59,7 @@ def pending_upsert(fake_adapter, task_id=1):
 
 def test_mint_credential_delegates(fake_adapter: FakeAdapter) -> None:
     """The scope and lifetime reach the adapter and its credential is returned."""
-    scope = CredentialScope(filters=(FilterGroup((FilterTerm("org", ("openedx",)),)),))
+    scope = CredentialScope(filters=(FilterGroup((FilterTerm("id", ("block-1",)),)),))
 
     credential = mint_credential("simple", scope, timedelta(hours=1))
 
@@ -69,7 +69,7 @@ def test_mint_credential_delegates(fake_adapter: FakeAdapter) -> None:
 
 def test_mint_credential_default_lifetime(fake_adapter: FakeAdapter) -> None:
     """The lifetime defaults to a 30 minute window."""
-    scope = CredentialScope(filters=(FilterGroup((FilterTerm("org", ("openedx",)),)),))
+    scope = CredentialScope(filters=(FilterGroup((FilterTerm("id", ("block-1",)),)),))
 
     mint_credential("simple", scope)
 
@@ -81,8 +81,8 @@ def test_mint_credential_default_lifetime(fake_adapter: FakeAdapter) -> None:
     ("scope", "expires_in", "error", "message"),
     [
         ((), timedelta(hours=1), TypeError, "CredentialScope"),
-        (CredentialScope(), 3600, TypeError, "timedelta"),
-        (CredentialScope(), timedelta(0), ValueError, "must be positive"),
+        (CredentialScope(unrestricted=True), 3600, TypeError, "timedelta"),
+        (CredentialScope(unrestricted=True), timedelta(0), ValueError, "must be positive"),
     ],
 )
 def test_mint_credential_rejects_invalid_arguments(
@@ -99,7 +99,7 @@ def test_mint_credential_rejects_invalid_arguments(
 def test_mint_credential_unknown_use_case():
     """The registration must exist."""
     with pytest.raises(UseCaseNotRegistered):
-        mint_credential("missing", CredentialScope(), timedelta(hours=1))
+        mint_credential("missing", CredentialScope(unrestricted=True), timedelta(hours=1))
 
 
 def test_upsert_validates_and_sends_the_batch(fake_adapter: FakeAdapter) -> None:
