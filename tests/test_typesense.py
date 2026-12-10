@@ -408,30 +408,54 @@ def test_reconcile_changes_parents_before_children():
     assert [request[2]["fields"][0]["name"] for request in transport.requests[2:]] == ["obj", "obj.a"]
 
 
-def test_reconcile_warns_when_hidden_fields_reach_existing_documents(caplog):
-    """A new companion is empty for documents written before it, until a rebuild."""
-    adapter = _adapter()
-    collection = _collection(adapter, num_documents=3)
+def _without_org_companion(num_documents):
+    """A live collection whose ``org`` is not yet filterable, holding ``num_documents``."""
+    collection = _collection(_adapter(), num_documents=num_documents)
     collection["fields"] = [field for field in collection["fields"] if field["name"] != "org" + EXACT_SUFFIX]
-    transport = FakeTransport([{"collection_name": LIVE}, collection, {}])
-
-    with caplog.at_level(logging.WARNING, logger="openedx_search.typesense"):
-        assert _adapter(transport=transport).reconcile().changed is True
-
-    assert "gained org__exact" in caplog.text
+    return collection
 
 
-def test_reconcile_adds_hidden_fields_quietly_to_an_empty_collection(caplog):
-    """Nothing needs rewriting when the collection holds no documents."""
+def test_drift_reports_a_hidden_field_for_existing_documents_as_incompatible():
+    """Typesense fills an added field from stored values, so a hidden one would miss every existing document."""
+    transport = FakeTransport([{"collection_name": LIVE}, _without_org_companion(num_documents=3)])
+
+    report = _adapter(transport=transport).drift()
+
+    assert report == IndexDrift("studio_content", 1, DriftStatus.INCOMPATIBLE, ("org__exact",), 1)
+
+
+def test_reconcile_refuses_a_hidden_field_for_existing_documents():
+    """Filters on the companion would silently miss the stored documents, so nothing is patched."""
+    transport = FakeTransport([{"collection_name": LIVE}, _without_org_companion(num_documents=3)])
+
+    with pytest.raises(IncompatibleChange, match="would gain org__exact.*bump the schema version"):
+        _adapter(transport=transport).reconcile()
+
+    assert [method for method, _ in transport.paths()] == ["GET", "GET"]
+
+
+def test_drift_applies_a_nested_companion_in_place():
+    """``store: false`` does not hide a nested field, so its stored parent fills it for existing documents."""
+    collection = _collection(_adapter(), num_documents=3)
+    collection["fields"] = [
+        field for field in collection["fields"] if field["name"] != "tags.level0" + EXACT_SUFFIX
+    ]
+    transport = FakeTransport([{"collection_name": LIVE}, collection])
+
+    report = _adapter(transport=transport).drift()
+
+    assert report == IndexDrift("studio_content", 1, DriftStatus.SETTINGS, ("tags.level0__exact",), 1)
+
+
+def test_reconcile_adds_hidden_fields_to_an_empty_collection():
+    """Nothing is missed when the collection holds no documents."""
     adapter = _adapter()
     collection = _collection(adapter, num_documents=0)
     collection["fields"] = [field for field in collection["fields"] if field["name"] != INDEX_FIELD]
     transport = FakeTransport([{"collection_name": LIVE}, collection, {}])
 
-    with caplog.at_level(logging.WARNING, logger="openedx_search.typesense"):
-        _adapter(transport=transport).reconcile()
-
-    assert not caplog.text
+    assert _adapter(transport=transport).reconcile().changed is True
+    assert [field["name"] for field in transport.requests[2][2]["fields"]] == [INDEX_FIELD]
 
 
 def test_reconcile_leaves_another_schema_version_alone(caplog):

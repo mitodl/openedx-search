@@ -272,9 +272,11 @@ class TypesenseAdapter(Adapter):
                 ("enable_nested_fields",),
                 live_version,
             )
-        names = tuple(
-            sorted({field["name"] for change in self._field_changes(collection.get("fields")) for field in change})
-        )
+        changes = self._field_changes(collection.get("fields"))
+        hidden = self._hidden_additions(collection, changes)
+        if hidden:
+            return IndexDrift(self.index, self.schema.version, DriftStatus.INCOMPATIBLE, hidden, live_version)
+        names = tuple(sorted({field["name"] for change in changes for field in change}))
         status = DriftStatus.SETTINGS if names else DriftStatus.IN_SYNC
         return IndexDrift(self.index, self.schema.version, status, names, live_version)
 
@@ -318,6 +320,12 @@ class TypesenseAdapter(Adapter):
                 f"collection {live!r} cannot change enable_nested_fields; rebuild the index"
             )
         changes = self._field_changes(collection.get("fields"))
+        hidden = self._hidden_additions(collection, changes)
+        if hidden:
+            raise IncompatibleChange(
+                f"collection {live!r} would gain {', '.join(hidden)}, which the documents it holds would "
+                "lack; bump the schema version and rebuild the index"
+            )
         for applied, change in enumerate(changes):
             try:
                 self._transport.request("PATCH", f"/collections/{_quote(live)}", body={"fields": change})
@@ -329,18 +337,6 @@ class TypesenseAdapter(Adapter):
                     f"Typesense refused to change {names} on collection {live!r} after {applied} of "
                     f"{len(changes)} changes; bump the schema version and rebuild the index"
                 ) from error
-        added_hidden = sorted(
-            field["name"]
-            for change in changes
-            for field in change
-            if not field.get("drop") and field.get("store") is False
-        )
-        if added_hidden and collection.get("num_documents"):
-            log.warning(
-                "Index %s gained %s; documents written before now lack them until a rebuild",
-                self.index,
-                ", ".join(added_hidden),
-            )
         return replace_changed(result) if changes else result
 
     def begin_rebuild(self, target: RebuildTarget) -> None:
@@ -651,6 +647,28 @@ class TypesenseAdapter(Adapter):
         if added:
             changes.append(added)
         return changes
+
+    @staticmethod
+    def _hidden_additions(collection: Mapping[str, Any], changes: list[list[dict[str, Any]]]) -> tuple[str, ...]:
+        """
+        Return the hidden fields the changes add to a collection that holds documents.
+
+        A top-level hidden field (``store: false``) is not kept in the stored
+        document, and Typesense fills an added or re-added field only from stored
+        values. The documents already in the collection would never get it, so a
+        filter on an ``__exact`` companion or the ``__index`` tag would miss them.
+        ``store: false`` does not hide a nested field, which stays in its stored
+        parent object, so a nested companion fills in place like any other field.
+        """
+        hidden = tuple(
+            sorted(
+                field["name"]
+                for change in changes
+                for field in change
+                if not field.get("drop") and field.get("store") is False and "." not in field["name"]
+            )
+        )
+        return hidden if hidden and collection["num_documents"] else ()
 
     def _live_description(self, live: str) -> Mapping[str, Any]:
         """Return the description of the collection the alias points at."""
