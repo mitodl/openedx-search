@@ -193,6 +193,23 @@ def test_searchable_fields_without_an_order_come_last():
     assert settings["filterableAttributes"] == ["id"]
 
 
+def test_sortable_fields_match_the_order_the_engine_returns():
+    """Meilisearch returns sortableAttributes sorted, so the declared order must not read as drift."""
+    schema = IndexSchema(
+        name="order",
+        fields=(
+            Field("id", FieldType.STRING, required=True),
+            Field("zeta", capabilities=Capabilities(sortable=True)),
+            Field("alpha", capabilities=Capabilities(sortable=True)),
+        ),
+    )
+    registration = UseCaseRegistration(use_case="order", index="order_index", schema=schema)
+    live = {**_adapter(registration).settings(), "sortableAttributes": ["alpha", "zeta"]}
+    transport = FakeTransport([{"primaryKey": "id"}, live])
+
+    assert _adapter(registration, transport).drift() == IndexDrift("order_index", 1, DriftStatus.IN_SYNC)
+
+
 def test_reconcile_creates_and_configures_a_missing_index():
     """A missing index is created with the primary key and the settings."""
     live = _adapter().settings()
