@@ -176,12 +176,14 @@ absent.
 
 The second is ``Adapter.validate_schema()``, which covers what the first cannot:
 capabilities the neutral model allows but this particular adapter cannot
-represent. Every adapter implements it. It is a no-op for Meilisearch, and the
-hook for an adapter with a narrower feature set, which raises
-``UnsupportedSchema`` naming the parts it cannot represent. Typesense uses it for
-two limits: it ranks ``query_by_weights`` into 16 levels, so a 17th searchable
-field would lose its declared order, and its adapter reserves the names of the
-hidden filter fields described with filters in "Consumers use a small API".
+represent. Every adapter implements it. It is the hook for an adapter with a
+narrower feature set, which raises ``UnsupportedSchema`` naming the parts it
+cannot represent. Meilisearch uses it only to reserve the top-level
+``__exact`` name of its hidden filter object. Typesense uses it for two limits:
+it ranks ``query_by_weights`` into 16 levels, so a 17th searchable field would
+lose its declared order, and its adapter reserves the names of the hidden
+filter fields. Both hidden filter fields are described with filters in
+"Consumers use a small API".
 
 ``register_use_case()`` does not call ``validate_schema()``; it validates the
 registration object and its index ownership only, so the registry never reads
@@ -189,13 +191,6 @@ settings or imports an adapter. A Django system check resolves each
 registration's adapter and calls ``validate_schema()``, so an unsupported
 schema fails ``manage.py check`` and the deploy-time commands that run checks
 (``migrate`` among them), not silently at query time and not at registration.
-
-For Meilisearch and Typesense:
-
-.. code-block:: python
-
-    def validate_schema(self):
-        pass
 
 An adapter with a narrower feature set makes the check explicit. For example, an
 adapter that cannot represent nested objects:
@@ -405,6 +400,15 @@ the SHA-256 digest of each value of a filterable string field, and renders
 string filters against the digests. ``id`` is compared exactly and is filtered
 directly. The Typesense adapter refuses a filter on a field that is neither
 ``id`` nor declared ``filterable``, which Meilisearch rejects at the engine.
+
+Meilisearch compares filter strings case-insensitively, ``id`` included
+(``org IN ["ab"]`` matches ``AB``); accents, whitespace and punctuation stay
+significant. Its adapter writes a hidden top-level ``__exact`` object holding
+the SHA-256 digests of ``id`` and of each filterable string field, keyed by
+field path, and renders string filters against ``__exact.<field>``. The
+declared fields stay filterable for the facets and filters a browser sends
+itself. ``displayedAttributes`` lists only the declared top-level fields, so
+``__exact`` never appears in a result, a tenant-token search included.
 
 ``mint_credential`` takes a ``CredentialScope`` of tenant filters and a
 positive ``expires_in`` lifetime as a ``timedelta``, defaulting to 30 minutes,
