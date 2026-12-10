@@ -334,7 +334,8 @@ class TypesenseAdapter(Adapter):
                 names = ", ".join(sorted({field["name"] for field in change}))
                 raise IncompatibleChange(
                     f"Typesense refused to change {names} on collection {live!r} after {applied} of "
-                    f"{len(changes)} changes; bump the schema version and rebuild the index"
+                    f"{len(changes)} changes ({error.detail or error}); bump the schema version and "
+                    "rebuild the index"
                 ) from error
         return replace_changed(result) if changes else result
 

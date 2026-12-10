@@ -5,7 +5,9 @@ No engine client library is a dependency: the Open edX platform pins its own
 requirements, so a client pinned here would drift or conflict. The transport is
 deliberately small. It follows no redirects, because an ``Authorization`` header
 must not reach another origin; it bounds the response size; and it never puts a
-credential or a response body into an exception, where it would reach a log.
+credential or a response body into an exception message, where it would reach a
+log. The engine's own error message is kept apart on ``TransportError.detail``,
+so a caller that knows the request carried no document data can show it.
 """
 
 from __future__ import annotations
@@ -22,15 +24,28 @@ __all__ = ["HTTPTransport", "TransportError"]
 
 DEFAULT_TIMEOUT = 10.0
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_ERROR_BODY_BYTES = 4 * 1024
+MAX_ERROR_DETAIL_CHARS = 500
+
+
+def _error_detail(error: HTTPError) -> str | None:
+    """Return the ``message`` both engines put in an error body, bounded, or ``None``."""
+    try:
+        body = json.loads(error.read(MAX_ERROR_BODY_BYTES).decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    message = body.get("message") if isinstance(body, Mapping) else None
+    return message[:MAX_ERROR_DETAIL_CHARS] if isinstance(message, str) else None
 
 
 class TransportError(AdapterError):
     """An engine request failed before it produced a usable response."""
 
-    def __init__(self, message: str, *, status: int | None = None) -> None:
-        """Store the HTTP status, when the engine answered at all."""
+    def __init__(self, message: str, *, status: int | None = None, detail: str | None = None) -> None:
+        """Store the HTTP status and the engine's own error message, when it answered at all."""
         super().__init__(message)
         self.status = status
+        self.detail = detail
 
     @property
     def not_found(self) -> bool:
@@ -116,8 +131,9 @@ class HTTPTransport:
             with self._opener.open(request, timeout=self.timeout) as response:
                 content = response.read(self.max_response_bytes + 1)
         except HTTPError as error:
+            detail = _error_detail(error)
             error.close()
-            raise TransportError(f"engine returned HTTP {error.code}", status=error.code) from None
+            raise TransportError(f"engine returned HTTP {error.code}", status=error.code, detail=detail) from None
         except (URLError, TimeoutError, OSError):
             raise TransportError("engine request failed") from None
         if len(content) > self.max_response_bytes:

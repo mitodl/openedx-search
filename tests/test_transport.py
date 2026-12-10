@@ -84,6 +84,30 @@ def test_missing_resource_is_reported_as_not_found(monkeypatch):
     assert not excinfo.value.retryable
 
 
+def test_engine_error_message_is_kept_apart_from_the_exception_message(monkeypatch):
+    """The engine's reason is available on ``detail``, never in ``str(error)``."""
+    body = json.dumps({"message": "Existing data for field `org` cannot be coerced into an int64."})
+    error = HTTPError("http://engine/collections/x", 400, "Bad Request", {}, io.BytesIO(body.encode()))
+    transport, _ = _transport(monkeypatch, error)
+
+    with pytest.raises(TransportError) as excinfo:
+        transport.request("PATCH", "/collections/x", body={"fields": []})
+
+    assert excinfo.value.detail == "Existing data for field `org` cannot be coerced into an int64."
+    assert "coerced" not in str(excinfo.value)
+
+
+def test_error_body_without_a_message_has_no_detail(monkeypatch):
+    """A body that is not JSON, or has no ``message``, leaves ``detail`` empty."""
+    error = HTTPError("http://engine/x", 400, "Bad Request", {}, io.BytesIO(b"<html>bad</html>"))
+    transport, _ = _transport(monkeypatch, error)
+
+    with pytest.raises(TransportError) as excinfo:
+        transport.request("GET", "/x")
+
+    assert excinfo.value.detail is None
+
+
 def test_server_error_is_retryable(monkeypatch):
     """A 5xx may succeed when retried unchanged."""
     error = HTTPError("http://engine/x", 503, "Unavailable", {}, io.BytesIO(b""))
