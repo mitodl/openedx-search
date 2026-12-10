@@ -32,6 +32,25 @@ jobs:
         os: [ubuntu-latest]
         python-version: ["3.12"]
         toxenv: [quality, docs, pii_check, django52, django60]
+    # The test environments run the conformance suite in tests/conformance
+    # against live engines. An empty image skips the service, so the other
+    # environments start no containers. The versions are the ones the adapters
+    # were verified against; keep them in step with the engines in production.
+    services:
+      typesense:
+        image: ${{ startsWith(matrix.toxenv, 'django') && 'typesense/typesense:30.2' || '' }}
+        ports:
+          - 8108:8108
+        env:
+          TYPESENSE_API_KEY: conformance-typesense-key
+          TYPESENSE_DATA_DIR: /tmp
+      meilisearch:
+        image: ${{ startsWith(matrix.toxenv, 'django') && 'getmeili/meilisearch:v1.56.2' || '' }}
+        ports:
+          - 7700:7700
+        env:
+          MEILI_MASTER_KEY: conformance-meilisearch-master-key
+          MEILI_NO_ANALYTICS: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: setup python
@@ -49,9 +68,22 @@ jobs:
       - name: Install CI dependencies
         run: uv sync --group ci
 
+      # A service container counts as started before the engine answers, and
+      # Typesense reports 503 until its node is ready.
+      - name: Wait for the search engines
+        if: startsWith(matrix.toxenv, 'django')
+        run: |
+          curl -sSf --retry 60 --retry-all-errors --retry-delay 1 http://localhost:8108/health
+          curl -sSf --retry 60 --retry-all-errors --retry-delay 1 http://localhost:7700/health
+
       - name: Run Tests
         env:
           TOXENV: ${{ matrix.toxenv }}
+          # Throwaway keys for the service containers above, not secrets.
+          OPENEDX_SEARCH_TEST_TYPESENSE_URL: http://localhost:8108
+          OPENEDX_SEARCH_TEST_TYPESENSE_API_KEY: conformance-typesense-key
+          OPENEDX_SEARCH_TEST_MEILISEARCH_URL: http://localhost:7700
+          OPENEDX_SEARCH_TEST_MEILISEARCH_API_KEY: conformance-meilisearch-master-key
         # `uv sync` does not put tox on PATH, so run it through uv.
         run: uv run tox
 
