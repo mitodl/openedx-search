@@ -40,8 +40,9 @@ compile-requirements: ## update uv.lock for pyproject.toml changes without upgra
 	uv lock
 
 upgrade: ## upgrade all packages in uv.lock and sync constraints from edx-lint
-	uv run --with 'edx-lint>=6.2' edx_lint write_uv_constraints pyproject.toml
 	uv lock --upgrade
+	uv run --with 'edx-lint>=6.2' edx_lint write_uv_constraints pyproject.toml
+	uv lock
 
 # Regenerates the constraints into a scratch copy and diffs, rather than
 # checking `git diff`, so that it reports only this drift and not whatever else
