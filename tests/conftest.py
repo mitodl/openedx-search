@@ -1,12 +1,13 @@
 """Shared pytest fixtures."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 from django.core.cache import caches
 from django.test import override_settings
 
-from openedx_search.adapters import clear_adapter_registry, register_adapter
+from openedx_search.adapters import DriftStatus, clear_adapter_registry, register_adapter
 from openedx_search.config import BackendConfig
 from openedx_search.registry import clear_registry, register_use_case
 from tests.fakes import SIMPLE_REGISTRATION, FakeAdapter
@@ -48,3 +49,26 @@ def fake_adapter():
         OPENEDX_SEARCH_DEFAULT_BACKEND="default",
     ):
         yield adapter
+
+
+@pytest.fixture
+def fake_adapters():
+    """Register one use case per drift status, each with its own recording adapter."""
+    adapters = {}
+    for status in DriftStatus:
+        registration = replace(SIMPLE_REGISTRATION, use_case=f"uc_{status}", index=f"index_{status}")
+        register_use_case(registration)
+
+    def factory(registration, backend):
+        adapter = adapters.get(registration.use_case)
+        if adapter is None:
+            adapter = adapters[registration.use_case] = FakeAdapter(registration, backend)
+            adapter.drift_status = DriftStatus(registration.use_case.removeprefix("uc_"))
+        return adapter
+
+    register_adapter("fake", factory)
+    with override_settings(
+        OPENEDX_SEARCH_BACKENDS=FAKE_BACKENDS,
+        OPENEDX_SEARCH_DEFAULT_BACKEND="default",
+    ):
+        yield adapters

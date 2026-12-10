@@ -1,6 +1,8 @@
 """openedx_search Django application initialization."""
 
 from django.apps import AppConfig
+from django.conf import settings
+from django.db.models.signals import post_migrate
 
 
 class OpenEdxSearchConfig(AppConfig):
@@ -11,7 +13,7 @@ class OpenEdxSearchConfig(AppConfig):
     verbose_name = "Open edX Search"
 
     def ready(self) -> None:
-        """Register the engine adapters the library ships."""
+        """Register the engine adapters the library ships and the deploy-time reconcile."""
         # Imported here so the app module stays free of engine code until the
         # settings are loaded, and so a consumer cannot import an adapter by
         # accident through this module.
@@ -21,3 +23,24 @@ class OpenEdxSearchConfig(AppConfig):
 
         register_meilisearch()
         register_typesense()
+        post_migrate.connect(
+            reconcile_on_migrate,
+            sender=self,
+            dispatch_uid="openedx_search.reconcile_on_migrate",
+        )
+
+
+def reconcile_on_migrate(sender, **kwargs) -> None:  # pylint: disable=unused-argument
+    """
+    Reconcile every registered index after ``migrate``.
+
+    A deployment without ``OPENEDX_SEARCH_BACKENDS`` has not set up search, so
+    there is nothing to reconcile. Otherwise any failure propagates: an
+    unreachable engine, an unsupported schema or an incompatible index makes
+    ``migrate`` exit non-zero and stops the deploy.
+    """
+    if not getattr(settings, "OPENEDX_SEARCH_BACKENDS", None):
+        return
+    from .api import reconcile_all  # pylint: disable=import-outside-toplevel
+
+    reconcile_all()

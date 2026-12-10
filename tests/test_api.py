@@ -1,5 +1,7 @@
 """Tests for the consumer API contracts."""
 
+import logging
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -8,18 +10,21 @@ from django.test import override_settings
 
 from openedx_search.adapters import (
     CredentialScope,
+    DriftStatus,
     FilterGroup,
     FilterTerm,
     RebuildTarget,
     SearchCredential,
     SearchQuery,
     SearchResult,
+    UnsupportedSchema,
     WriteFailed,
     WriteReceipt,
 )
 from openedx_search.api import (
     DEFAULT_CREDENTIAL_LIFETIME,
     DocumentError,
+    IncompatibleChange,
     RebuildInProgress,
     RebuildTimeout,
     SchemaVersionMismatch,
@@ -27,16 +32,19 @@ from openedx_search.api import (
     _rebuild_key,
     check_write,
     delete,
+    drift,
     indexes,
     mint_credential,
     rebuild,
     reconcile,
+    reconcile_all,
     search,
     upsert,
 )
 from openedx_search.config import get_rebuild_cache
 from openedx_search.registry import UseCaseNotRegistered, register_use_case
 from tests.fakes import FakeAdapter
+from tests.fakes import SIMPLE_REGISTRATION
 from tests.fixtures import STUDIO_COURSE
 
 
@@ -790,3 +798,76 @@ def test_reconcile_unknown_use_case():
     """The registration must exist."""
     with pytest.raises(UseCaseNotRegistered):
         reconcile("missing")
+
+
+def test_drift_delegates(fake_adapter):
+    """The report comes from the use case's adapter and changes nothing."""
+    fake_adapter.drift_status = DriftStatus.SETTINGS
+
+    report = drift("simple")
+
+    assert (report.index, report.version, report.status) == ("simple_index", 1, DriftStatus.SETTINGS)
+    assert fake_adapter.calls == [("drift",)]
+
+
+def test_drift_unknown_use_case():
+    """The registration must exist."""
+    with pytest.raises(UseCaseNotRegistered):
+        drift("missing")
+
+
+def test_reconcile_all_applies_what_changes_in_place_and_fails_on_the_rest(fake_adapters, caplog):
+    """Every index is handled before the incompatible ones fail the call."""
+    with caplog.at_level(logging.INFO, logger="openedx_search.api"):
+        with pytest.raises(IncompatibleChange, match="index_incompatible cannot change"):
+            reconcile_all()
+
+    reconciled = sorted(name for name, adapter in fake_adapters.items() if ("reconcile",) in adapter.calls)
+    assert reconciled == ["uc_missing", "uc_settings"]
+    assert all(("drift",) in adapter.calls for adapter in fake_adapters.values())
+    assert "Index index_rebuild_required serves schema version" in caplog.text
+
+
+def test_reconcile_all_returns_the_reports(fake_adapter):
+    """Without an incompatible index every report comes back."""
+    register_use_case(replace(SIMPLE_REGISTRATION, use_case="second", index="second_index"))
+    fake_adapter.drift_status = DriftStatus.SETTINGS
+
+    reports = reconcile_all()
+
+    assert [report.status for report in reports] == [DriftStatus.SETTINGS] * 2
+    assert [call for call in fake_adapter.calls if call == ("reconcile",)] == [("reconcile",)] * 2
+
+
+def test_reconcile_all_continues_past_a_refused_change(fake_adapter, monkeypatch):
+    """A change the engine refuses while reconciling does not stop the next index."""
+    register_use_case(replace(SIMPLE_REGISTRATION, use_case="second", index="second_index"))
+    fake_adapter.drift_status = DriftStatus.SETTINGS
+    outcomes = iter([IncompatibleChange("engine refused title"), None])
+
+    def reconcile_once():
+        fake_adapter.calls.append(("reconcile",))
+        outcome = next(outcomes)
+        if outcome is not None:
+            raise outcome
+
+    monkeypatch.setattr(fake_adapter, "reconcile", reconcile_once)
+
+    with pytest.raises(IncompatibleChange, match="engine refused title"):
+        reconcile_all()
+
+    assert fake_adapter.calls.count(("reconcile",)) == 2
+
+
+def test_reconcile_all_rejects_an_unsupported_schema(fake_adapter, monkeypatch):
+    """A schema the adapter cannot represent stops the deploy before any engine request."""
+
+    def unsupported():
+        raise UnsupportedSchema("fake cannot represent: everything")
+
+    monkeypatch.setattr(fake_adapter, "validate_schema", unsupported)
+
+    with pytest.raises(UnsupportedSchema):
+        reconcile_all()
+
+    assert fake_adapter.calls == []
