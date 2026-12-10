@@ -5,7 +5,7 @@ import hashlib
 import json
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -41,7 +41,7 @@ from openedx_search.typesense import (
 )
 from tests.fixtures import STUDIO_COURSE, STUDIO_LIBRARY
 
-MOMENT = datetime(2026, 1, 1, tzinfo=timezone.utc)
+MOMENT = datetime(2026, 1, 1, tzinfo=UTC)
 MOMENT_SECONDS = 1767225600
 SEARCH_KEY = "test-search-key"
 # typesense-python 2.2.0: Client.keys.generate_scoped_search_key(SEARCH_KEY, <the
@@ -513,30 +513,28 @@ def test_reconcile_propagates_transport_failures(call):
 def test_begin_rebuild_removes_leftovers_and_creates_the_target():
     """Old targets of this version go; anything an alias points at stays."""
     target = RebuildTarget("studio_content", 1, "new")
-    transport = FakeTransport(
+    transport = FakeTransport([
+        {
+            "aliases": [
+                {"name": "studio_content", "collection_name": LIVE},
+                # Another index whose name extends this index's prefix.
+                {"name": "studio_content_v1_x", "collection_name": "studio_content_v1_x_v1_g"},
+                {"name": "broken"},
+            ]
+        },
         [
-            {
-                "aliases": [
-                    {"name": "studio_content", "collection_name": LIVE},
-                    # Another index whose name extends this index's prefix.
-                    {"name": "studio_content_v1_x", "collection_name": "studio_content_v1_x_v1_g"},
-                    {"name": "broken"},
-                ]
-            },
-            [
-                {"name": LIVE},
-                {"name": "studio_content_v1_x_v1_g"},
-                {"name": "studio_content_v1_crashed"},
-                {"name": "studio_content_v1_gone"},
-                {"name": "studio_content_v2_other"},
-                {"name": "unrelated"},
-                {"num_documents": 3},
-            ],
-            {},
-            _missing(),
-            {},
-        ]
-    )
+            {"name": LIVE},
+            {"name": "studio_content_v1_x_v1_g"},
+            {"name": "studio_content_v1_crashed"},
+            {"name": "studio_content_v1_gone"},
+            {"name": "studio_content_v2_other"},
+            {"name": "unrelated"},
+            {"num_documents": 3},
+        ],
+        {},
+        _missing(),
+        {},
+    ])
     adapter = _adapter(transport=transport)
 
     adapter.begin_rebuild(target)
@@ -682,9 +680,7 @@ def test_upsert_can_target_a_rebuild():
 
     _adapter(transport=transport).upsert([{"id": "a"}], target=RebuildTarget("studio_content", 1, "new"))
 
-    assert transport.paths() == [
-        ("POST", "/collections/studio_content_v1_new/documents/import?action=upsert")
-    ]
+    assert transport.paths() == [("POST", "/collections/studio_content_v1_new/documents/import?action=upsert")]
 
 
 def test_upsert_renders_datetimes_as_whole_posix_seconds():
@@ -719,22 +715,18 @@ def test_upsert_renders_datetimes_as_whole_posix_seconds():
 
 def test_upsert_raises_for_rejected_documents():
     """A 200 import with a failed line is a failed write, without echoing the document."""
-    transport = FakeTransport(
+    transport = FakeTransport([
         [
-            [
-                {"success": True},
-                {"success": False, "code": 400, "error": "bad", "document": '{"secret": 1}'},
-                "garbage",
-            ]
+            {"success": True},
+            {"success": False, "code": 400, "error": "bad", "document": '{"secret": 1}'},
+            "garbage",
         ]
-    )
+    ])
 
     with pytest.raises(WriteFailed) as excinfo:
         _adapter(transport=transport).upsert([{"id": "a"}, {"id": "b"}, {"id": "c"}])
 
-    assert str(excinfo.value) == (
-        "Typesense rejected 2 of 3 documents at positions 1 (HTTP 400), 2 (HTTP None)"
-    )
+    assert str(excinfo.value) == ("Typesense rejected 2 of 3 documents at positions 1 (HTTP 400), 2 (HTTP None)")
 
 
 def test_upsert_requires_one_result_per_document():
@@ -931,9 +923,7 @@ def test_search_without_text_matches_every_document():
     result = _adapter(_registration(Field("title", FieldType.STRING)), transport=transport).search(SearchQuery())
 
     assert result == SearchResult(documents=(), total=0, total_is_exact=True)
-    assert transport.requests[0][2] == {
-        "searches": [{"collection": "small", "q": "*", "offset": 0, "limit": 20}]
-    }
+    assert transport.requests[0][2] == {"searches": [{"collection": "small", "q": "*", "offset": 0, "limit": 20}]}
 
 
 def test_search_rejects_a_page_over_the_engine_cap():
@@ -992,12 +982,10 @@ def test_mint_credential_matches_the_typesense_reference(monkeypatch):
     """The scoped key is byte-identical to the official client's output."""
     monkeypatch.setattr(
         "openedx_search.typesense._now",
-        lambda: datetime(2027, 1, 1, tzinfo=timezone.utc),
+        lambda: datetime(2027, 1, 1, tzinfo=UTC),
     )
     transport = FakeTransport()
-    scope = CredentialScope(
-        filters=(FilterGroup((FilterTerm("org", ("openedx",)), FilterTerm("access_id", (7,)))),)
-    )
+    scope = CredentialScope(filters=(FilterGroup((FilterTerm("org", ("openedx",)), FilterTerm("access_id", (7,)))),))
     adapter = _adapter(
         transport=transport,
         search_api_key=SEARCH_KEY,
@@ -1030,7 +1018,7 @@ def test_mint_credential_always_binds_the_index(monkeypatch):
 
 def test_mint_credential_expires_after_the_requested_lifetime():
     """The embedded expiry is the current time plus ``expires_in``."""
-    before = int(datetime.now(timezone.utc).timestamp())
+    before = int(datetime.now(UTC).timestamp())
     adapter = _adapter(_registration(Field("title", FieldType.STRING)), search_api_key=SEARCH_KEY)
 
     credential = adapter.mint_credential(CredentialScope(), timedelta(hours=1))

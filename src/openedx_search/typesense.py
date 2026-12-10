@@ -57,7 +57,7 @@ import logging
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -150,13 +150,9 @@ class TypesenseAdapter(Adapter):
         problems = []
         searchable = len(self._searchable_fields())
         if searchable > MAX_SEARCHABLE_FIELDS:
-            problems.append(
-                f"{searchable} searchable fields (Typesense ranks at most {MAX_SEARCHABLE_FIELDS})"
-            )
+            problems.append(f"{searchable} searchable fields (Typesense ranks at most {MAX_SEARCHABLE_FIELDS})")
         reserved = sorted(
-            field.name
-            for field in self.schema.fields
-            if field.name == INDEX_FIELD or field.name.endswith(EXACT_SUFFIX)
+            field.name for field in self.schema.fields if field.name == INDEX_FIELD or field.name.endswith(EXACT_SUFFIX)
         )
         if reserved:
             problems.append(f"reserved field names {', '.join(reserved)}")
@@ -276,9 +272,7 @@ class TypesenseAdapter(Adapter):
         if collection is None:
             raise AdapterError(f"alias {self.index!r} points at missing collection {live!r}")
         if bool(collection.get("enable_nested_fields")) != self._nested:
-            raise AdapterError(
-                f"collection {live!r} cannot change enable_nested_fields; rebuild the index"
-            )
+            raise AdapterError(f"collection {live!r} cannot change enable_nested_fields; rebuild the index")
         changes = self._field_changes(collection.get("fields"))
         for change in changes:
             self._transport.request("PATCH", f"/collections/{_quote(live)}", body={"fields": change})
@@ -359,7 +353,7 @@ class TypesenseAdapter(Adapter):
         if primary_keys is not None:
             keys = tuple(primary_keys)
             filters = [
-                self._render_term(FilterTerm("id", keys[start:start + DELETE_BATCH_SIZE]))
+                self._render_term(FilterTerm("id", keys[start : start + DELETE_BATCH_SIZE]))
                 for start in range(0, len(keys), DELETE_BATCH_SIZE)
             ]
         elif filter is not None:
@@ -551,20 +545,14 @@ class TypesenseAdapter(Adapter):
         indexed = {
             field.name
             for field in self.schema.fields
-            if field.capabilities.searchable
-            or field.capabilities.filterable
-            or field.capabilities.sortable
+            if field.capabilities.searchable or field.capabilities.filterable or field.capabilities.sortable
         }
         searchable_objects = [
             field.name
             for field in self.schema.fields
             if field.type is FieldType.OBJECT and field.capabilities.searchable
         ]
-        indexed.update(
-            name
-            for name in names
-            if any(name.startswith(parent + ".") for parent in searchable_objects)
-        )
+        indexed.update(name for name in names if any(name.startswith(parent + ".") for parent in searchable_objects))
         for name in list(indexed):
             while "." in name:
                 name = name.rsplit(".", 1)[0]
@@ -592,9 +580,7 @@ class TypesenseAdapter(Adapter):
         if not isinstance(live_fields, list):
             raise AdapterError("Typesense returned invalid collection fields")
         desired = {field["name"]: field for field in self.fields()}
-        free_form = tuple(
-            field.name + "." for field in self.schema.fields if field.additional_properties
-        )
+        free_form = tuple(field.name + "." for field in self.schema.fields if field.additional_properties)
         replaced: list[tuple[str, list[dict[str, Any]]]] = []
         seen = set()
         for live in live_fields:
@@ -607,9 +593,7 @@ class TypesenseAdapter(Adapter):
                 # Typesense adds a field for each free-form key it indexes.
                 if not name.startswith(free_form):
                     replaced.append((name, [{"name": name, "drop": True}]))
-            elif {key: live.get(key) for key in _FIELD_ATTRIBUTES} != {
-                key: wanted[key] for key in _FIELD_ATTRIBUTES
-            }:
+            elif {key: live.get(key) for key in _FIELD_ATTRIBUTES} != {key: wanted[key] for key in _FIELD_ATTRIBUTES}:
                 replaced.append((name, [{"name": name, "drop": True}, wanted]))
         changes = [change for _, change in sorted(replaced, key=lambda entry: entry[0].count("."))]
         added = [field for name, field in desired.items() if name not in seen]
@@ -621,16 +605,12 @@ class TypesenseAdapter(Adapter):
         """Return the schema version in a collection name this adapter created."""
         match = re.match(rf"{re.escape(self.index)}_v(\d+)_[A-Za-z0-9_-]+\Z", collection)
         if match is None:
-            raise AdapterError(
-                f"alias {self.index!r} points at {collection!r}, which openedx-search did not create"
-            )
+            raise AdapterError(f"alias {self.index!r} points at {collection!r}, which openedx-search did not create")
         return int(match.group(1))
 
     def _serialize(self, document: Mapping[str, Any]) -> dict[str, Any]:
         """Add the hidden fields and render datetime fields as whole POSIX seconds."""
-        datetimes = frozenset(
-            field.name for field in self.schema.fields if field.type is FieldType.DATETIME
-        )
+        datetimes = frozenset(field.name for field in self.schema.fields if field.type is FieldType.DATETIME)
         prepared = _prepare(document, "", datetimes, self._exact_fields())
         prepared[INDEX_FIELD] = _digest(self.index)
         return prepared
@@ -653,8 +633,7 @@ class TypesenseAdapter(Adapter):
                 raise
             if self._collection(self.index) is not None:
                 raise AdapterError(
-                    f"collection {self.index!r} exists without an alias; "
-                    "it was not created by openedx-search"
+                    f"collection {self.index!r} exists without an alias; it was not created by openedx-search"
                 ) from None
             return None
         name = alias.get("collection_name") if isinstance(alias, Mapping) else None
@@ -692,9 +671,7 @@ class TypesenseAdapter(Adapter):
         if not isinstance(collections, list):
             raise AdapterError("Typesense returned an invalid collection list")
         return [
-            entry["name"]
-            for entry in collections
-            if isinstance(entry, Mapping) and isinstance(entry.get("name"), str)
+            entry["name"] for entry in collections if isinstance(entry, Mapping) and isinstance(entry.get("name"), str)
         ]
 
     def _create_collection(self, name: str) -> None:
@@ -819,7 +796,7 @@ def _prepare(value: Any, path: str, datetimes: frozenset[str], exact: frozenset[
 
 def _now() -> datetime:
     """Return the current time in UTC."""
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _scoped_key(parent_key: str, parameters: Mapping[str, Any]) -> str:
@@ -832,7 +809,5 @@ def _scoped_key(parent_key: str, parameters: Mapping[str, Any]) -> str:
     official client does, so the key is byte-identical to its output.
     """
     embedded = json.dumps(parameters)
-    digest = base64.b64encode(
-        hmac.new(parent_key.encode(), embedded.encode(), hashlib.sha256).digest()
-    ).decode()
+    digest = base64.b64encode(hmac.new(parent_key.encode(), embedded.encode(), hashlib.sha256).digest()).decode()
     return base64.b64encode(f"{digest}{parent_key[:4]}{embedded}".encode()).decode()
