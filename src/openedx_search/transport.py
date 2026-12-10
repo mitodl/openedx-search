@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -32,7 +33,7 @@ def _error_detail(error: HTTPError) -> str | None:
     """Return the ``message`` both engines put in an error body, bounded, or ``None``."""
     try:
         body = json.loads(error.read(MAX_ERROR_BODY_BYTES).decode("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, HTTPException):
         return None
     message = body.get("message") if isinstance(body, Mapping) else None
     return message[:MAX_ERROR_DETAIL_CHARS] if isinstance(message, str) else None
@@ -134,7 +135,9 @@ class HTTPTransport:
             detail = _error_detail(error)
             error.close()
             raise TransportError(f"engine returned HTTP {error.code}", status=error.code, detail=detail) from None
-        except (URLError, TimeoutError, OSError):
+        # A connection dropped partway through a body raises IncompleteRead,
+        # an HTTPException rather than an OSError.
+        except (URLError, TimeoutError, OSError, HTTPException):
             raise TransportError("engine request failed") from None
         if len(content) > self.max_response_bytes:
             raise TransportError("engine response exceeds the size limit")
