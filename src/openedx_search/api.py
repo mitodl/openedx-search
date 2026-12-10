@@ -9,6 +9,7 @@ to the adapter for the configured backend. The registry helpers in
 
 from __future__ import annotations
 
+import logging
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
@@ -20,7 +21,10 @@ from uuid import uuid4
 from .adapters import (
     CredentialScope,
     DocumentBatch,
+    DriftStatus,
     FilterExpression,
+    IncompatibleChange,
+    IndexDrift,
     PrimaryKey,
     RebuildTarget,
     ReconcileResult,
@@ -42,6 +46,9 @@ __all__ = [
     "CredentialScope",
     "DocumentError",
     "DocumentSource",
+    "DriftStatus",
+    "IncompatibleChange",
+    "IndexDrift",
     "IndexStatus",
     "RebuildInProgress",
     "RebuildResult",
@@ -53,10 +60,12 @@ __all__ = [
     "check_write",
     "delete",
     "document_id_from_key",
+    "drift",
     "indexes",
     "mint_credential",
     "rebuild",
     "reconcile",
+    "reconcile_all",
     "search",
     "upsert",
 ]
@@ -84,6 +93,8 @@ class SourceBatch:
 
 
 DocumentSource: TypeAlias = Callable[[], Iterable[SourceBatch]]
+
+log = logging.getLogger(__name__)
 
 _REBUILD_KEY_PREFIX = "openedx_search:rebuild:"
 _REBUILD_POLL_INTERVAL = 0.1
@@ -420,14 +431,73 @@ def indexes() -> tuple[IndexStatus, ...]:
     return tuple(statuses)
 
 
+def drift(use_case: str) -> IndexDrift:
+    """
+    Compare the use case's live index with its schema without changing anything.
+
+    The report says whether the index is in sync, missing, has settings that
+    ``reconcile`` applies in place, serves another schema version and needs a
+    rebuild, or differs in a way the engine cannot change in place.
+    """
+    registration = get_registration(use_case)
+    return get_adapter(registration).drift()
+
+
 def reconcile(use_case: str) -> ReconcileResult:
     """
     Create the index if needed and apply the differences it can change in place.
 
     It does not reindex documents; a schema version change needs ``rebuild``.
+    A difference the engine cannot change in place raises ``IncompatibleChange``.
     """
     registration = get_registration(use_case)
     return get_adapter(registration).reconcile()
+
+
+def reconcile_all() -> tuple[IndexDrift, ...]:
+    """
+    Reconcile every registered use case, as a deploy does after ``migrate``.
+
+    Each schema is checked with ``validate_schema`` first. An index that is
+    missing or has drifted settings is reconciled. An index serving another
+    schema version is left for its migration's rebuild and logged, because the
+    deploy that ships the new version has to succeed before that rebuild can
+    run. An incompatible index, or a change the engine refuses while
+    reconciling, does not stop the others; once every index has been handled,
+    ``IncompatibleChange`` names all of them, so a deploy fails instead of
+    leaving them divergent.
+
+    Returns each index's drift as found before reconciling.
+    """
+    reports = []
+    failures = []
+    for registration in iter_registrations():
+        adapter = get_adapter(registration)
+        adapter.validate_schema()
+        report = adapter.drift()
+        reports.append(report)
+        if report.status is DriftStatus.INCOMPATIBLE:
+            failures.append(
+                f"{report.index} cannot change {', '.join(report.differences)} in place; "
+                "bump the schema version and rebuild"
+            )
+        elif report.status is DriftStatus.REBUILD_REQUIRED:
+            log.warning(
+                "Index %s serves schema version %s; rebuild it to apply version %s",
+                report.index,
+                report.live_version,
+                report.version,
+            )
+        elif report.status is not DriftStatus.IN_SYNC:
+            try:
+                adapter.reconcile()
+            except IncompatibleChange as error:
+                failures.append(str(error))
+                continue
+            log.info("Reconciled index %s (%s): %s", report.index, report.status, ", ".join(report.differences))
+    if failures:
+        raise IncompatibleChange("; ".join(failures))
+    return tuple(reports)
 
 
 def search(use_case: str, query: SearchQuery) -> SearchResult:

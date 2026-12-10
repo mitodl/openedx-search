@@ -4,10 +4,11 @@ Smoke tests for the openedx_search package and its Django app.
 
 import pytest
 from django.apps import apps
+from django.core.management.sql import emit_post_migrate_signal
 from django.test import override_settings
 
 import openedx_search
-from openedx_search.adapters import get_adapter
+from openedx_search.adapters import DriftStatus, IncompatibleChange, get_adapter
 from openedx_search.meilisearch import MeilisearchAdapter
 from openedx_search.typesense import TypesenseAdapter
 from tests.fixtures import STUDIO_COURSE
@@ -44,3 +45,36 @@ def test_app_ready_registers_the_engine_adapters(engine, adapter_class):
         adapter = get_adapter(STUDIO_COURSE)
 
     assert isinstance(adapter, adapter_class)
+
+
+def _migrate():
+    """Send ``post_migrate`` the way ``migrate`` does at the end of a run."""
+    emit_post_migrate_signal(verbosity=0, interactive=False, db="default")
+
+
+@pytest.mark.django_db
+def test_migrate_reconciles_the_registered_indexes(fake_adapter):
+    """``migrate`` reaches the adapter of every registered use case."""
+    fake_adapter.drift_status = DriftStatus.MISSING
+
+    _migrate()
+
+    assert fake_adapter.calls == [("drift",), ("reconcile",)]
+
+
+@pytest.mark.django_db
+def test_migrate_fails_on_an_incompatible_index(fake_adapter):
+    """An index that cannot change in place makes ``migrate`` fail."""
+    fake_adapter.drift_status = DriftStatus.INCOMPATIBLE
+
+    with pytest.raises(IncompatibleChange, match="simple_index"):
+        _migrate()
+
+
+@pytest.mark.django_db
+def test_migrate_skips_a_deployment_without_search(fake_adapter):
+    """Without ``OPENEDX_SEARCH_BACKENDS`` no engine is contacted."""
+    with override_settings(OPENEDX_SEARCH_BACKENDS={}):
+        _migrate()
+
+    assert fake_adapter.calls == []
