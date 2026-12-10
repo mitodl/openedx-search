@@ -12,8 +12,11 @@ from django.test import override_settings
 from openedx_search.adapters import (
     AdapterError,
     CredentialScope,
+    DriftStatus,
     FilterGroup,
     FilterTerm,
+    IncompatibleChange,
+    IndexDrift,
     RebuildTarget,
     SearchCredential,
     SearchQuery,
@@ -227,8 +230,45 @@ def test_reconcile_rejects_a_foreign_primary_key():
     """Writes address documents by ``id``; another primary key would break them."""
     transport = FakeTransport([{"uid": "studio_content", "primaryKey": "key"}])
 
-    with pytest.raises(AdapterError, match="primary key"):
+    with pytest.raises(IncompatibleChange, match="primary key"):
         _adapter(transport=transport).reconcile()
+
+
+def test_drift_reports_a_missing_index():
+    """A missing index is what reconcile creates."""
+    transport = FakeTransport([TransportError("missing", status=404)])
+
+    assert _adapter(transport=transport).drift() == IndexDrift("studio_content", 1, DriftStatus.MISSING)
+
+
+@pytest.mark.parametrize("primary_key", ["id", None])
+def test_drift_reports_a_matching_index_in_sync(primary_key):
+    """Matching settings are in sync, and the engine records no version."""
+    transport = FakeTransport([{"primaryKey": primary_key}, _adapter().settings()])
+
+    assert _adapter(transport=transport).drift() == IndexDrift("studio_content", 1, DriftStatus.IN_SYNC)
+
+
+def test_drift_names_the_settings_that_differ_without_patching():
+    """Drifted settings are reported, and nothing is written."""
+    live = {**_adapter().settings(), "rankingRules": ["words"], "sortableAttributes": []}
+    transport = FakeTransport([{"primaryKey": "id"}, live])
+
+    report = _adapter(transport=transport).drift()
+
+    assert report == IndexDrift(
+        "studio_content", 1, DriftStatus.SETTINGS, ("rankingRules", "sortableAttributes")
+    )
+    assert [method for method, _ in transport.paths()] == ["GET", "GET"]
+
+
+def test_drift_reports_a_foreign_primary_key_as_incompatible():
+    """Meilisearch refuses to change a primary key in place."""
+    transport = FakeTransport([{"primaryKey": "key"}])
+
+    report = _adapter(transport=transport).drift()
+
+    assert (report.status, report.differences) == (DriftStatus.INCOMPATIBLE, ("primaryKey",))
 
 
 def test_reconcile_patches_only_the_settings_that_drifted():

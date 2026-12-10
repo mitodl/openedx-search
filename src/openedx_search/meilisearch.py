@@ -29,8 +29,11 @@ from .adapters import (
     AdapterError,
     CredentialScope,
     DocumentBatch,
+    DriftStatus,
     FilterExpression,
     FilterValue,
+    IncompatibleChange,
+    IndexDrift,
     PrimaryKey,
     RebuildTarget,
     ReconcileResult,
@@ -118,6 +121,28 @@ class MeilisearchAdapter(Adapter):
             "rankingRules": list(MEILISEARCH_RANKING_RULES),
         }
 
+    def drift(self) -> IndexDrift:
+        """
+        Compare the live primary key and rendered settings with the schema.
+
+        Meilisearch records no schema version: an index carries only its uid,
+        primary key and timestamps, and a swap keeps the logical uid. So
+        ``live_version`` is ``None``, and a version bump shows up only as the
+        settings it changes. Every rendered setting changes in place, with
+        Meilisearch reindexing its stored documents itself. The primary key
+        does not: Meilisearch refuses to change it once the index has one.
+        """
+        live_index = self._index(self.index)
+        if live_index is None:
+            return IndexDrift(self.index, self.schema.version, DriftStatus.MISSING)
+        if not _primary_key_matches(live_index):
+            return IndexDrift(
+                self.index, self.schema.version, DriftStatus.INCOMPATIBLE, ("primaryKey",)
+            )
+        differences = tuple(sorted(self._setting_differences(self.index)))
+        status = DriftStatus.SETTINGS if differences else DriftStatus.IN_SYNC
+        return IndexDrift(self.index, self.schema.version, status, differences)
+
     def reconcile(self) -> ReconcileResult:
         """Create the index when missing and apply settings that drifted."""
         changed = False
@@ -125,13 +150,11 @@ class MeilisearchAdapter(Adapter):
         if live_index is None:
             self._create_index(self.index)
             changed = True
-        else:
-            self._require_primary_key(self.index, live_index)
-        live = self._settings(self.index)
-        desired = self.settings()
-        differences = {
-            name: value for name, value in desired.items() if live.get(name) != value
-        }
+        elif not _primary_key_matches(live_index):
+            raise IncompatibleChange(
+                f"index {self.index!r} uses primary key {live_index.get('primaryKey')!r}, expected 'id'"
+            )
+        differences = self._setting_differences(self.index)
         if differences:
             self._update_settings(self.index, differences)
             changed = True
@@ -318,14 +341,6 @@ class MeilisearchAdapter(Adapter):
             raise AdapterError("Meilisearch returned an invalid index description")
         return index
 
-    def _require_primary_key(self, uid: str, index: Mapping[str, Any]) -> None:
-        """Reject an existing index whose primary key is not the declared ``id``."""
-        primary_key = index.get("primaryKey")
-        if primary_key is not None and primary_key != "id":
-            raise AdapterError(
-                f"index {uid!r} uses primary key {primary_key!r}, expected 'id'"
-            )
-
     def _create_index(self, uid: str) -> None:
         """Create the index with the primary key and apply the settings."""
         response = self._transport.request(
@@ -342,6 +357,11 @@ class MeilisearchAdapter(Adapter):
         if not isinstance(settings, Mapping):
             raise AdapterError("Meilisearch returned invalid index settings")
         return settings
+
+    def _setting_differences(self, uid: str) -> dict[str, Any]:
+        """Return the rendered settings whose live value differs."""
+        live = self._settings(uid)
+        return {name: value for name, value in self.settings().items() if live.get(name) != value}
 
     def _max_total_hits(self, uid: str) -> int:
         """Return the live index's page cap, ``pagination.maxTotalHits``."""
@@ -486,6 +506,11 @@ def render_filter(expression: FilterExpression) -> str:
 def register() -> None:
     """Make the Meilisearch adapter the factory for its engine."""
     register_adapter("meilisearch", MeilisearchAdapter, replace=True)
+
+
+def _primary_key_matches(index: Mapping[str, Any]) -> bool:
+    """Whether an existing index uses the declared ``id`` primary key or has none yet."""
+    return index.get("primaryKey") in (None, "id")
 
 
 def _quote(uid: str) -> str:
