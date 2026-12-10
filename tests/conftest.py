@@ -60,10 +60,8 @@ def fake_adapters():
         register_use_case(registration)
 
     def factory(registration, backend):
-        adapter = adapters.get(registration.use_case)
-        if adapter is None:
-            adapter = adapters[registration.use_case] = FakeAdapter(registration, backend)
-            adapter.drift_status = DriftStatus(registration.use_case.removeprefix("uc_"))
+        adapter = adapters[registration.use_case] = FakeAdapter(registration, backend)
+        adapter.drift_status = DriftStatus(registration.use_case.removeprefix("uc_"))
         return adapter
 
     register_adapter("fake", factory)
