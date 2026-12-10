@@ -496,10 +496,13 @@ def test_reconcile_fails_when_typesense_refuses_a_field_change():
         for field in collection["fields"]
         if field["name"] != "description"
     ]
-    refused = TransportError("engine returned HTTP 400", status=400)
+    refused = TransportError("engine returned HTTP 400", status=400, detail="Field `description` is required.")
     transport = FakeTransport([{"collection_name": LIVE}, collection, {}, refused])
 
-    with pytest.raises(IncompatibleChange, match="refused to change description .* after 1 of 2 changes"):
+    with pytest.raises(
+        IncompatibleChange,
+        match=r"refused to change description .* after 1 of 2 changes \(Field `description` is required\.\)",
+    ):
         _adapter(transport=transport).reconcile()
 
 
