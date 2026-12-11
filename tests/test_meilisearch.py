@@ -544,7 +544,7 @@ def test_check_writes_batches_pending_tasks():
         WriteReceipt(task_id=1, complete=True, unit="course-1"),
         WriteReceipt(task_id=2, unit="course-2"),
     )
-    assert transport.paths() == [("GET", "/tasks?uids=1,2")]
+    assert transport.paths() == [("GET", "/tasks?uids=1,2&limit=2")]
 
 
 def test_check_writes_returns_complete_receipts_unchanged():
@@ -1066,7 +1066,7 @@ def test_check_writes_keeps_a_complete_receipt_unchanged():
     result = _adapter(transport=transport).check_writes((complete, WriteReceipt(task_id=2)))
 
     assert result == (complete, WriteReceipt(task_id=2, complete=True))
-    assert transport.paths() == [("GET", "/tasks?uids=2")]
+    assert transport.paths() == [("GET", "/tasks?uids=2&limit=1")]
 
 
 def test_commit_rebuild_rejects_an_invalid_task_list():

@@ -220,14 +220,19 @@ class MeilisearchAdapter(Adapter):
         return _poll_receipt(receipt, task)
 
     def check_writes(self, receipts: Sequence[WriteReceipt]) -> tuple[WriteReceipt, ...]:
-        """Check the pending tasks in one request, preserving order."""
+        """
+        Check the pending tasks in one request, preserving order.
+
+        The task list returns 20 tasks unless ``limit`` says otherwise, so the
+        request asks for every pending task.
+        """
         if not receipts:
             return ()
         pending = [receipt for receipt in receipts if not receipt.complete and receipt.task_id is not None]
         if not pending:
             return tuple(receipts)
         ids = ",".join(str(receipt.task_id) for receipt in pending)
-        response = self._transport.request("GET", f"/tasks?uids={ids}")
+        response = self._transport.request("GET", f"/tasks?uids={ids}&limit={len(pending)}")
         results = response.get("results") if isinstance(response, Mapping) else None
         if not isinstance(results, list):
             raise AdapterError("Meilisearch returned an invalid task list")
