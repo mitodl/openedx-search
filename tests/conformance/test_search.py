@@ -1,13 +1,15 @@
 """Conformance: text, exact filters and paging through ``search``."""
 
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 import pytest
 
 from openedx_search import api
-from openedx_search.adapters import AdapterError, SearchQuery
+from openedx_search.adapters import AdapterError, FilterGroup, FilterOperator, FilterTerm, SearchQuery
 
-from .support import MODIFIED, any_of, doc, either, ids, ranked, wait_for, write
+from .support import MODIFIED, any_of, compare, doc, either, ids, ranked, wait_for, write
+
+EQ, LE, LT, GE, GT = (FilterOperator.EQ, FilterOperator.LE, FilterOperator.LT, FilterOperator.GE, FilterOperator.GT)
 
 
 @pytest.fixture(name="catalog")
@@ -63,6 +65,73 @@ def test_terms_in_a_group_are_ored_and_groups_are_anded(catalog):
     assert ids(catalog, any_of("level", 1, 3)) == {"a", "c", "d"}
     assert ids(catalog, either(("org", ["mit"]), ("published", [False]))) == {"b", "d"}
     assert ids(catalog, any_of("level", 1, 3), any_of("published", True)) == {"a", "c"}
+
+
+def test_text_and_filters_combine(catalog):
+    """A text query is narrowed by the filters sent with it."""
+    assert ids(catalog, text="untitled") == {"a", "b", "c", "d"}
+    assert ids(catalog, any_of("org", "AB"), text="untitled") == {"b"}
+
+
+def test_equality_is_one_value_membership(catalog):
+    """EQ matches exactly like a one-value IN list, on every field type."""
+    assert ids(catalog, compare("org", EQ, "AB")) == {"b"}
+    assert ids(catalog, compare("org", EQ, "ab")) == set()
+    assert ids(catalog, compare("id", EQ, "c")) == {"c"}
+    assert ids(catalog, compare("level", EQ, 1)) == {"a", "d"}
+    assert ids(catalog, compare("published", EQ, False)) == {"b"}
+    assert ids(catalog, compare("modified", EQ, MODIFIED)) == {"a"}
+    assert ids(catalog, compare("tags.level0", EQ, "physics")) == {"a"}
+
+
+def test_ordered_comparisons_on_an_integer_field(catalog):
+    """LE and GE include the bound, and LT and GT exclude it."""
+    assert ids(catalog, compare("level", LE, 2)) == {"a", "b", "d"}
+    assert ids(catalog, compare("level", LT, 2)) == {"a", "d"}
+    assert ids(catalog, compare("level", GE, 2)) == {"b", "c"}
+    assert ids(catalog, compare("level", GT, 2)) == {"c"}
+
+
+def test_fractional_bound_on_an_integer_field(request, engine, catalog):
+    """A term takes any number, so a float bound on an integer field compares numerically."""
+    if engine.name == "typesense":
+        request.applymarker(
+            pytest.mark.xfail(
+                raises=AdapterError,
+                strict=True,
+                reason="Typesense refuses a float literal in a filter on an int64 field: 'Not an int64'",
+            )
+        )
+
+    assert ids(catalog, compare("level", GT, 1.5)) == {"b", "c"}
+
+
+def test_ordered_comparisons_on_a_datetime_field(catalog):
+    """A datetime bound compares instants, whatever its zone, and a document without the field never matches."""
+    later = MODIFIED + timedelta(seconds=1)
+
+    assert ids(catalog, compare("modified", LE, MODIFIED)) == {"a"}
+    assert ids(catalog, compare("modified", LT, later)) == {"a"}
+    assert ids(catalog, compare("modified", GE, later)) == {"b"}
+    assert ids(catalog, compare("modified", GT, MODIFIED)) == {"b"}
+    assert ids(catalog, compare("modified", GE, MODIFIED - timedelta(days=365))) == {"a", "b"}
+    assert ids(catalog, compare("modified", LE, MODIFIED.astimezone(timezone(timedelta(hours=-5))))) == {"a"}
+
+
+def test_ordered_comparisons_combine_with_membership(catalog):
+    """A comparison ORs with the other terms of its group and ANDs with the other groups."""
+    group = FilterGroup((FilterTerm("level", (2,), GT), FilterTerm("org", ("mit",))))
+
+    assert ids(catalog, group) == {"c", "d"}
+    assert ids(catalog, group, any_of("published", True)) == {"c"}
+    assert ids(catalog, compare("level", GE, 2), compare("modified", LE, MODIFIED + timedelta(days=1))) == {"b"}
+
+
+@pytest.mark.parametrize("field", ["org", "published", "id"])
+def test_ordered_comparison_on_an_unordered_field_is_refused(catalog, field):
+    """Only numbers and datetimes have an order, so a comparison on another field raises."""
+    with pytest.raises(AdapterError, match="cannot be compared"):
+        ids(catalog, compare(field, GE, 1))
 
 
 def test_paging_covers_every_match_once(catalog):

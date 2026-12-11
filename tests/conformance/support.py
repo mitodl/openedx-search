@@ -8,7 +8,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 from openedx_search import api
-from openedx_search.adapters import CredentialScope, FilterGroup, FilterTerm, FilterValue, SearchQuery, WriteReceipt
+from openedx_search.adapters import (
+    CredentialScope,
+    FilterGroup,
+    FilterOperator,
+    FilterTerm,
+    FilterValue,
+    SearchQuery,
+    WriteReceipt,
+)
 from openedx_search.schema import Capabilities, Field, FieldType, IndexSchema, Searchable
 
 WRITE_TIMEOUT_SECONDS = 30.0
@@ -74,6 +82,11 @@ def ranked(use_case: str, text: str) -> list[str]:
 def any_of(field: str, *values: FilterValue) -> FilterGroup:
     """Build a group of one term matching any of ``values``."""
     return FilterGroup((FilterTerm(field, values),))
+
+
+def compare(field: str, operator: FilterOperator, value: FilterValue) -> FilterGroup:
+    """Build a group of one term comparing ``field`` with one value."""
+    return FilterGroup((FilterTerm(field, (value,), operator),))
 
 
 def either(*terms: tuple[str, Iterable[FilterValue]]) -> FilterGroup:

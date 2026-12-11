@@ -100,3 +100,19 @@ def test_commit_of_a_removed_target_fails_without_touching_the_live_index(engine
     assert ids(use_case) == {"old"}
     adapter.abort_rebuild(current)
     assert len(engine.physical_names(use_case)) == 1
+
+
+def test_abort_after_commit_leaves_the_target_live(engine, use_case):
+    """Aborting a target that a commit already swapped in is a no-op, as after a failed cleanup."""
+    api.reconcile(use_case)
+    write(use_case, [doc("old")])
+    adapter = get_adapter(get_registration(use_case))
+    target = target_for(use_case)
+    adapter.begin_rebuild(target)
+    adapter.upsert([doc("new")], target=target)
+
+    adapter.commit_rebuild(target)
+    adapter.abort_rebuild(target)
+
+    assert ids(use_case) == {"new"}
+    assert len(engine.physical_names(use_case)) == 1

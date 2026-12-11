@@ -11,9 +11,9 @@ from datetime import timedelta
 import pytest
 
 from openedx_search import api
-from openedx_search.adapters import CredentialScope
+from openedx_search.adapters import CredentialScope, FilterOperator
 
-from .support import any_of, doc, whole_index, write
+from .support import MODIFIED, any_of, compare, doc, whole_index, write
 
 ONE_HOUR = timedelta(hours=1)
 REFUSED = (401, 403)
@@ -35,6 +35,18 @@ def test_scope_filter_is_enforced(engine, tenants):
     assert engine.hit_ids(engine.direct_search(credential, credential.index_name, None)) == {"mit-1", "mit-2"}
     assert engine.hit_ids(engine.direct_search(credential, credential.index_name, "mit-1")) == {"mit-1"}
     assert engine.hit_ids(engine.direct_search(credential, credential.index_name, "harvard-1")) == set()
+
+
+def test_ordered_scope_filter_is_enforced(engine, use_case):
+    """A release cutoff in the scope hides documents past it, even from a client filter that names them."""
+    api.reconcile(use_case)
+    write(use_case, [doc("released", modified=MODIFIED), doc("unreleased", modified=MODIFIED + timedelta(days=1))])
+    scope = CredentialScope((compare("modified", FilterOperator.LE, MODIFIED),))
+
+    credential = api.mint_credential(use_case, scope, ONE_HOUR)
+
+    assert engine.hit_ids(engine.direct_search(credential, credential.index_name, None)) == {"released"}
+    assert engine.hit_ids(engine.direct_search(credential, credential.index_name, "unreleased")) == set()
 
 
 def test_credential_cannot_write(engine, tenants):

@@ -1,8 +1,16 @@
-"""Conformance: upsert, delete and ``check_write`` against the live index."""
+"""Conformance: upsert, delete, ``check_write`` and ``check_writes`` against the live index."""
+
+import time
+from dataclasses import replace
 
 from openedx_search import api
+from openedx_search.adapters import FilterOperator, get_adapter
+from openedx_search.registry import get_registration
 
-from .support import any_of, doc, ids, wait_for, write
+from .support import WRITE_POLL_SECONDS, WRITE_TIMEOUT_SECONDS, any_of, compare, doc, ids, wait_for, write
+
+# More receipts than a page of Meilisearch's task list, which defaults to 20.
+RECEIPT_COUNT = 25
 
 
 def test_upsert_is_confirmed_and_searchable(use_case):
@@ -49,3 +57,36 @@ def test_delete_by_filter(use_case):
 
     wait_for(use_case, api.delete(use_case, filter=(any_of("org", "mit"),)))
     assert ids(use_case) == {"c"}
+
+
+def test_delete_by_an_ordered_filter(use_case):
+    """A comparison in a delete filter removes the documents on its side of the bound only."""
+    api.reconcile(use_case)
+    write(use_case, [doc("a", level=1), doc("b", level=2), doc("c", level=3), doc("d")])
+
+    wait_for(use_case, api.delete(use_case, filter=(compare("level", FilterOperator.GE, 2),)))
+    assert ids(use_case) == {"a", "d"}
+
+
+def test_check_writes_confirms_every_receipt_in_order(use_case):
+    """
+    One check of many receipts returns each in order with its unit, until all complete.
+
+    ``rebuild`` checks its window of unconfirmed batches this way, and
+    ``OPENEDX_SEARCH_REBUILD_WINDOW`` can hold more receipts than an engine
+    returns in one page of task statuses.
+    """
+    api.reconcile(use_case)
+    adapter = get_adapter(get_registration(use_case))
+    units = [f"unit-{number}" for number in range(RECEIPT_COUNT)]
+    receipts = tuple(replace(adapter.upsert([doc(f"doc-{number}")]), unit=unit) for number, unit in enumerate(units))
+
+    deadline = time.monotonic() + WRITE_TIMEOUT_SECONDS
+    receipts = adapter.check_writes(receipts)
+    while not all(receipt.complete for receipt in receipts) and time.monotonic() < deadline:
+        time.sleep(WRITE_POLL_SECONDS)
+        receipts = adapter.check_writes(receipts)
+
+    assert [receipt.unit for receipt in receipts] == units
+    assert all(receipt.complete for receipt in receipts)
+    assert ids(use_case) == {f"doc-{number}" for number in range(RECEIPT_COUNT)}
