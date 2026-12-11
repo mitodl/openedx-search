@@ -389,7 +389,9 @@ with its own engine syntax. ``FilterTerm`` carries a ``FilterOperator``:
 ``IN`` (the default), an explicit equality (``=``), or an ordered comparison
 (``<=``, ``<``, ``>=``, ``>``) on one number or timezone-aware datetime, which
 ADR 0003's ``start_date`` cutoff needs. Adapters render each operator in their
-own syntax. Groups combine with AND and the terms inside a group with OR.
+own syntax, and refuse an ordered comparison on ``id`` or on a field that is not
+numeric or a datetime: Meilisearch compares a number with a string or boolean
+field as text (``org < 7`` matches ``10``). Groups combine with AND and the terms inside a group with OR.
 Negation and field-to-field comparisons are out of scope until a consumer needs
 one; adding one extends ``FilterTerm`` rather than the expression shape.
 

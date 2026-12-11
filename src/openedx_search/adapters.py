@@ -19,7 +19,7 @@ from typing import Any
 
 from .config import BackendConfig, get_backend_config
 from .registry import UseCaseRegistration
-from .schema import FIELD_NAME_PATTERN, INDEX_NAME_PATTERN, IndexSchema
+from .schema import FIELD_NAME_PATTERN, INDEX_NAME_PATTERN, FieldType, IndexSchema
 
 __all__ = [
     "Adapter",
@@ -34,6 +34,8 @@ __all__ = [
     "FilterOperator",
     "FilterTerm",
     "FilterValue",
+    "MEMBERSHIP_OPERATORS",
+    "ORDERED_FIELD_TYPES",
     "PrimaryKey",
     "RebuildTarget",
     "ReconcileResult",
@@ -116,6 +118,11 @@ _SINGLE_VALUE_OPERATORS = frozenset({
     FilterOperator.GT,
 })
 _RANGE_OPERATORS = frozenset({FilterOperator.LE, FilterOperator.LT, FilterOperator.GE, FilterOperator.GT})
+
+# The operators every filterable field takes, and the field types an ordered
+# comparison has a meaning on. Adapters refuse a comparison on any other type.
+MEMBERSHIP_OPERATORS = frozenset({FilterOperator.IN, FilterOperator.EQ})
+ORDERED_FIELD_TYPES = frozenset({FieldType.INT32, FieldType.INT64, FieldType.FLOAT, FieldType.DATETIME})
 
 
 @dataclass(frozen=True)

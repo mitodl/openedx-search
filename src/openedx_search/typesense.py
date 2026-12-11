@@ -62,12 +62,13 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from .adapters import (
+    MEMBERSHIP_OPERATORS,
+    ORDERED_FIELD_TYPES,
     Adapter,
     AdapterError,
     CredentialScope,
     DocumentBatch,
     FilterExpression,
-    FilterOperator,
     FilterTerm,
     FilterValue,
     PrimaryKey,
@@ -99,8 +100,6 @@ log = logging.getLogger(__name__)
 
 EXACT_SUFFIX = "__exact"
 INDEX_FIELD = "__index"
-MEMBERSHIP_OPERATORS = frozenset({FilterOperator.IN, FilterOperator.EQ})
-ORDERED_FIELD_TYPES = frozenset({FieldType.INT32, FieldType.INT64, FieldType.FLOAT, FieldType.DATETIME})
 
 # Typesense ranks query_by_weights into 16 levels; more fields would tie.
 MAX_SEARCHABLE_FIELDS = 16

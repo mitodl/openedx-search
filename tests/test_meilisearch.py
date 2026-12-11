@@ -45,6 +45,22 @@ TENANT_TOKEN = (
 )
 
 
+FILTERABLE = UseCaseRegistration(
+    use_case="filterable",
+    index="filterable",
+    schema=IndexSchema(
+        name="filterable",
+        fields=(
+            Field("id", FieldType.STRING, required=True),
+            Field("org", FieldType.STRING, capabilities=Capabilities(filterable=True)),
+            Field("published", FieldType.BOOL, capabilities=Capabilities(filterable=True)),
+            Field("score", FieldType.FLOAT, capabilities=Capabilities(filterable=True)),
+            Field("start_date", FieldType.DATETIME, capabilities=Capabilities(filterable=True)),
+        ),
+    ),
+)
+
+
 class FakeTransport:
     """Records requests and replays queued responses."""
 
@@ -390,19 +406,36 @@ def test_render_filter_keeps_group_and_term_precedence():
 
 
 def test_render_filter_renders_ordered_comparisons():
-    """Ordered terms keep their operator; EQ on a string field matches its digest."""
+    """Ordered terms keep their operator; EQ is one-value membership, on the digest for a string field."""
     expression = (
         FilterGroup((
             FilterTerm("start_date", (MOMENT,), FilterOperator.LE),
             FilterTerm("score", (10,), FilterOperator.GT),
             FilterTerm("published", (True,), FilterOperator.EQ),
             FilterTerm("org", ("a",), FilterOperator.EQ),
+            FilterTerm("id", ("x",), FilterOperator.EQ),
         )),
     )
 
-    assert _adapter().render_filter(expression) == (
-        f'(start_date <= 1767225600 OR score > 10 OR published = true OR __exact.org IN ["{_digest("a")}"])'
+    assert _adapter(FILTERABLE).render_filter(expression) == (
+        "(start_date <= 1767225600 OR score > 10 OR published = true"
+        f' OR __exact.org IN ["{_digest("a")}"] OR __exact.id IN ["{_digest("x")}"])'
     )
+
+
+@pytest.mark.parametrize(
+    "term, message",
+    [
+        (FilterTerm("org", (1,), FilterOperator.GE), "cannot be compared with >="),
+        (FilterTerm("published", (1,), FilterOperator.LT), "cannot be compared with <"),
+        (FilterTerm("id", (1,), FilterOperator.LE), "cannot be compared with <="),
+        (FilterTerm("missing", (1,), FilterOperator.GT), "not declared"),
+    ],
+)
+def test_render_filter_refuses_an_ordered_comparison_on_an_unordered_field(term, message):
+    """Meilisearch would compare a number with a string or boolean as text, so the adapter refuses it."""
+    with pytest.raises(AdapterError, match=message):
+        _adapter(FILTERABLE).render_filter((FilterGroup((term,)),))
 
 
 def test_render_filter_refuses_a_non_string_value_on_a_string_field():

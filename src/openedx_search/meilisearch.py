@@ -34,6 +34,8 @@ from typing import Any
 from urllib.parse import quote
 
 from .adapters import (
+    MEMBERSHIP_OPERATORS,
+    ORDERED_FIELD_TYPES,
     Adapter,
     AdapterError,
     CredentialScope,
@@ -333,17 +335,36 @@ class MeilisearchAdapter(Adapter):
         return " AND ".join(groups)
 
     def _render_term(self, term: FilterTerm) -> str:
-        """Render one term on a digest path or on the field itself."""
-        if term.field != "id" and term.field not in self._exact_fields():
-            if term.operator is FilterOperator.IN:
-                return f"{term.field} IN [{', '.join(_literal(value) for value in term.values)}]"
+        """
+        Render one term on a digest path or on the field itself.
+
+        ``EQ`` is ``IN`` with one value, so on ``id`` and string fields it
+        matches the digests. Meilisearch compares a number with a string or
+        boolean field as text (``org < 7`` matches ``10``), so an ordered
+        comparison on any field that is not numeric or a datetime is refused
+        here rather than left for the engine.
+        """
+        if term.operator not in MEMBERSHIP_OPERATORS:
+            if term.field == "id" or self._field_type(term.field) not in ORDERED_FIELD_TYPES:
+                raise AdapterError(f"field {term.field!r} cannot be compared with {term.operator.value}")
             return f"{term.field} {term.operator.value} {_literal(term.values[0])}"
+        if term.field != "id" and term.field not in self._exact_fields():
+            if term.operator is FilterOperator.EQ:
+                return f"{term.field} = {_literal(term.values[0])}"
+            return f"{term.field} IN [{', '.join(_literal(value) for value in term.values)}]"
         digests = []
         for value in term.values:
             if not isinstance(value, str):
                 raise AdapterError(f"field {term.field!r} takes string filter values")
             digests.append(json.dumps(_digest(value)))
         return f"{EXACT_FIELD}.{term.field} IN [{', '.join(digests)}]"
+
+    def _field_type(self, name: str) -> FieldType:
+        """Return the declared type of a filter field."""
+        try:
+            return self.schema.field(name).type
+        except KeyError:
+            raise AdapterError(f"field {name!r} is not declared") from None
 
     def _exact_fields(self) -> frozenset[str]:
         """Return the filterable string fields matched on digests, besides ``id``."""
