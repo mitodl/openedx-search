@@ -454,14 +454,14 @@ class MeilisearchAdapter(Adapter):
         self._wait(response)
 
     def _delete_index(self, uid: str, *, missing_ok: bool = False) -> None:
-        """Delete an index and wait for the task."""
-        try:
-            response = self._transport.request("DELETE", f"/indexes/{_quote(uid)}")
-        except TransportError as error:
-            if missing_ok and error.not_found:
-                return
-            raise
-        self._wait(response)
+        """
+        Delete an index and wait for the task.
+
+        Meilisearch accepts the deletion of a missing index and fails its task
+        with ``index_not_found`` rather than answering 404.
+        """
+        response = self._transport.request("DELETE", f"/indexes/{_quote(uid)}")
+        self._wait(response, tolerated_error="index_not_found" if missing_ok else None)
 
     def _remove_leftovers(self, target: RebuildTarget) -> None:
         """Delete targets of this index and version other than ``target``."""
@@ -528,8 +528,8 @@ class MeilisearchAdapter(Adapter):
             time.sleep(interval)
             interval = min(interval * 2, MAX_POLL_INTERVAL)
 
-    def _wait(self, response: object) -> None:
-        """Wait for a lifecycle task to succeed."""
+    def _wait(self, response: object, *, tolerated_error: str | None = None) -> None:
+        """Wait for a lifecycle task to succeed or to fail with ``tolerated_error``."""
         task_id = _task_id(response)
         deadline = time.monotonic() + TASK_TIMEOUT
         interval = TASK_POLL_INTERVAL
@@ -537,6 +537,8 @@ class MeilisearchAdapter(Adapter):
             task = self._transport.request("GET", f"/tasks/{task_id}")
             status = task.get("status") if isinstance(task, Mapping) else None
             if status == "succeeded":
+                return
+            if status == "failed" and tolerated_error is not None and _task_error(task) == tolerated_error:
                 return
             if status in ("failed", "canceled"):
                 raise AdapterError(f"Meilisearch task {task_id} {status} ({_task_error(task)})")

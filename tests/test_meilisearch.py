@@ -690,13 +690,24 @@ def test_commit_rebuild_creates_the_live_index_when_missing():
 
 
 def test_abort_rebuild_ignores_a_missing_target():
-    """A crash before the target existed leaves nothing to delete."""
+    """Meilisearch fails the deletion task of a missing index, which abort tolerates."""
     target = RebuildTarget(index="studio_content", version=1, generation="gen1")
-    transport = FakeTransport([TransportError("missing", status=404)])
+    transport = FakeTransport([{"taskUid": 9}])
+    transport.fail(9, "index_not_found")
 
     _adapter(transport=transport).abort_rebuild(target)
 
-    assert transport.paths() == [("DELETE", "/indexes/studio_content_v1_gen1")]
+    assert transport.paths() == [("DELETE", "/indexes/studio_content_v1_gen1"), ("GET", "/tasks/9")]
+
+
+def test_abort_rebuild_propagates_another_task_failure():
+    """Only a missing target is tolerated."""
+    target = RebuildTarget(index="studio_content", version=1, generation="gen1")
+    transport = FakeTransport([{"taskUid": 9}])
+    transport.fail(9, "internal")
+
+    with pytest.raises(AdapterError, match="internal"):
+        _adapter(transport=transport).abort_rebuild(target)
 
 
 def test_abort_rebuild_deletes_the_target():
