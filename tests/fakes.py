@@ -10,6 +10,7 @@ from openedx_search.adapters import (
     CredentialScope,
     DocumentBatch,
     DriftStatus,
+    IncompatibleChange,
     IndexDrift,
     RebuildTarget,
     ReconcileResult,
@@ -40,8 +41,10 @@ class FakeAdapter(Adapter):
         return IndexDrift(index=self.index, version=self.schema.version, status=self.drift_status)
 
     def reconcile(self) -> ReconcileResult:
-        """Record the reconcile and report no change."""
+        """Record the reconcile and report no change, refusing an incompatible index as the adapters do."""
         self.calls.append(("reconcile",))
+        if self.drift_status is DriftStatus.INCOMPATIBLE:
+            raise IncompatibleChange(f"fake index {self.index!r} cannot change in place")
         return ReconcileResult(index=self.index, version=self.schema.version)
 
     def begin_rebuild(self, target: RebuildTarget) -> None:

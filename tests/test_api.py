@@ -818,11 +818,11 @@ def test_drift_unknown_use_case():
 def test_reconcile_all_applies_what_changes_in_place_and_fails_on_the_rest(fake_adapters, caplog):
     """Every index is handled before the incompatible ones fail the call."""
     with caplog.at_level(logging.INFO, logger="openedx_search.api"):
-        with pytest.raises(IncompatibleChange, match="index_incompatible cannot change"):
+        with pytest.raises(IncompatibleChange, match="fake index 'index_incompatible' cannot change"):
             reconcile_all()
 
     reconciled = sorted(name for name, adapter in fake_adapters.items() if ("reconcile",) in adapter.calls)
-    assert reconciled == ["uc_missing", "uc_settings"]
+    assert reconciled == ["uc_incompatible", "uc_missing", "uc_settings"]
     assert all(("drift",) in adapter.calls for adapter in fake_adapters.values())
     assert "Index index_rebuild_required serves schema version" in caplog.text
 

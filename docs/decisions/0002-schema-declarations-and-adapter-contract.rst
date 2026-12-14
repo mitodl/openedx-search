@@ -403,10 +403,13 @@ returns the adapter's ``IndexDrift`` without changing the index.
 registered index. ``post_migrate`` also fires for ``migrate --database`` of
 another database and from ``flush``, which test teardown calls; the indexes do
 not depend on the database, so the hook ignores those. It
-calls ``validate_schema`` and ``drift`` for each, reconciles a missing or
-drifted index, and logs an index that needs a rebuild without touching it: the
-deploy that ships a new version has to succeed before the migration's rebuild
-can run. An incompatible index, or a change the engine refuses, does not stop
+calls ``validate_schema`` and ``drift`` for each, reconciles a missing,
+drifted or incompatible index, and logs an index that needs a rebuild without
+touching it: the deploy that ships a new version has to succeed before the
+migration's rebuild can run. ``reconcile`` refuses an incompatible index before
+changing anything, and its error says why the change cannot happen in place,
+where the drift report only names what differs. An incompatible index, or a
+change the engine refuses, does not stop
 the others, and once all are handled ``IncompatibleChange`` names every one,
 so ``migrate`` exits non-zero instead of leaving an index silently divergent.
 A deployment without ``OPENEDX_SEARCH_BACKENDS`` has not set up search, and

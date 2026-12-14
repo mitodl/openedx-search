@@ -527,7 +527,9 @@ def reconcile_all() -> tuple[IndexDrift, ...]:
     missing or has drifted settings is reconciled. An index serving another
     schema version is left for its migration's rebuild and logged, because the
     deploy that ships the new version has to succeed before that rebuild can
-    run. An incompatible index, or a change the engine refuses while
+    run. An incompatible index goes to ``reconcile`` too, which refuses it
+    before changing anything and says why, where the drift report only names
+    what differs. An incompatible index, or a change the engine refuses while
     reconciling, does not stop the others; once every index has been handled,
     ``IncompatibleChange`` names all of them, so a deploy fails instead of
     leaving them divergent.
@@ -554,12 +556,7 @@ def reconcile_all() -> tuple[IndexDrift, ...]:
         adapter.validate_schema()
         report = adapter.drift()
         reports.append(report)
-        if report.status is DriftStatus.INCOMPATIBLE:
-            failures.append(
-                f"{report.index} cannot change {', '.join(report.differences)} in place; "
-                "bump the schema version and rebuild"
-            )
-        elif report.status is DriftStatus.REBUILD_REQUIRED:
+        if report.status is DriftStatus.REBUILD_REQUIRED:
             log.warning(
                 "Index %s serves schema version %s; rebuild it to apply version %s",
                 report.index,
