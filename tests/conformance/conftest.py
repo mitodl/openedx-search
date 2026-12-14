@@ -57,8 +57,8 @@ def fixture_make_use_case(engine: LiveEngine) -> Iterator[Callable[..., str]]:
         try:
             yield factory
         finally:
-            for index in indexes:
-                engine.drop(index)
+            failures = {index: engine.drop(index) for index in indexes}
+            assert not any(failures.values()), failures
 
 
 @pytest.fixture(name="use_case")

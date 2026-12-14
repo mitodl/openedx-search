@@ -112,8 +112,8 @@ class LiveEngine(ABC):
         """Return the engine indexes or collections the adapter created for ``index``."""
 
     @abstractmethod
-    def drop(self, index: str) -> None:
-        """Delete everything the adapter created for ``index``."""
+    def drop(self, index: str) -> dict[str, int]:
+        """Delete everything the adapter created for ``index`` and return the deletes that failed, by status."""
 
     @abstractmethod
     def direct_search(self, credential: SearchCredential, index_name: str, id_filter: str | None) -> Response:
@@ -167,10 +167,12 @@ class Meilisearch(LiveEngine):
             if entry["uid"] == index or entry["uid"].startswith(f"{index}_v")
         }
 
-    def drop(self, index: str) -> None:
+    def drop(self, index: str) -> dict[str, int]:
         """Delete the live index and any rebuild targets."""
-        for name in self.physical_names(index):
-            assert self.admin("DELETE", f"/indexes/{quote(name, safe='')}").status == 202
+        statuses = {
+            name: self.admin("DELETE", f"/indexes/{quote(name, safe='')}").status for name in self.physical_names(index)
+        }
+        return {name: status for name, status in statuses.items() if status != 202}
 
     def direct_search(self, credential: SearchCredential, index_name: str, id_filter: str | None) -> Response:
         """Search the way the frontend does, sending the tenant token."""
@@ -232,11 +234,16 @@ class Typesense(LiveEngine):
         assert response.status == 200, response
         return {entry["name"] for entry in response.body if entry["name"].startswith(f"{index}_v")}
 
-    def drop(self, index: str) -> None:
+    def drop(self, index: str) -> dict[str, int]:
         """Delete the alias and every collection behind it."""
-        assert self.admin("DELETE", f"/aliases/{quote(index, safe='')}").status in (200, 404)
-        for name in self.physical_names(index):
-            assert self.admin("DELETE", f"/collections/{quote(name, safe='')}").status == 200
+        statuses = {
+            f"alias {index}": self.admin("DELETE", f"/aliases/{quote(index, safe='')}").status,
+            **{
+                name: self.admin("DELETE", f"/collections/{quote(name, safe='')}").status
+                for name in self.physical_names(index)
+            },
+        }
+        return {name: status for name, status in statuses.items() if status not in (200, 404)}
 
     def direct_search(self, credential: SearchCredential, index_name: str, id_filter: str | None) -> Response:
         """Search the way the frontend does, sending the scoped key."""
