@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -304,6 +305,46 @@ def test_reconcile_patches_only_the_settings_that_drifted():
         "/indexes/studio_content/settings",
         {"rankingRules": list(MEILISEARCH_RANKING_RULES)},
     )
+
+
+def _without_exact_org(settings):
+    """Return the settings as they were before ``org`` became filterable."""
+    return {
+        **settings,
+        "filterableAttributes": [path for path in settings["filterableAttributes"] if path != "__exact.org"],
+    }
+
+
+def test_reconcile_warns_that_stored_documents_lack_new_digests(caplog):
+    """Digests are written on upsert, so the documents already stored lack a newly filterable field's digest."""
+    live = _without_exact_org(_adapter().settings())
+    transport = FakeTransport([{}, live, {"taskUid": 3}, {"numberOfDocuments": 2}])
+
+    with caplog.at_level(logging.WARNING, logger="openedx_search.meilisearch"):
+        _adapter(transport=transport).reconcile()
+
+    assert transport.paths()[-1] == ("GET", "/indexes/studio_content/stats")
+    assert "gained __exact.org" in caplog.text
+
+
+def test_reconcile_adds_digests_quietly_to_an_empty_index(caplog):
+    """Nothing needs rewriting when the index holds no documents."""
+    live = _without_exact_org(_adapter().settings())
+    transport = FakeTransport([{}, live, {"taskUid": 3}, {"numberOfDocuments": 0}])
+
+    with caplog.at_level(logging.WARNING, logger="openedx_search.meilisearch"):
+        _adapter(transport=transport).reconcile()
+
+    assert not caplog.text
+
+
+def test_reconcile_rejects_invalid_index_stats():
+    """A stats response without a document count is an adapter error."""
+    live = _without_exact_org(_adapter().settings())
+    transport = FakeTransport([{}, live, {"taskUid": 3}, {}])
+
+    with pytest.raises(AdapterError, match="numberOfDocuments"):
+        _adapter(transport=transport).reconcile()
 
 
 def test_reconcile_fails_when_the_engine_rejects_the_task():

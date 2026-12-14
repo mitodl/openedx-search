@@ -17,8 +17,9 @@ hidden ``__exact`` object holding the SHA-256 of every value of ``id`` and of
 each filterable string field, keyed by the field path, and string filters are
 rendered against the digests. A hex digest is already lower case, so folding
 cannot make two digests equal. ``displayedAttributes`` lists only the declared
-top-level fields, which keeps ``__exact`` out of every result, including a
-search with a tenant token.
+top-level fields, which keeps ``__exact`` out of every hit, including a search
+with a tenant token. A facet request on a digest path returns digests, but only
+of values that search can already read.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -73,6 +75,8 @@ __all__ = [
 MEILISEARCH_RANKING_RULES = ("sort", "words", "typo", "proximity", "attribute", "exactness")
 
 EXACT_FIELD = "__exact"
+
+log = logging.getLogger(__name__)
 
 TASK_TIMEOUT = 30.0
 TASK_POLL_INTERVAL = 0.1
@@ -156,6 +160,19 @@ class MeilisearchAdapter(Adapter):
         if differences:
             self._update_settings(self.index, differences)
             changed = True
+        # Digests are written by upsert, so a newly exact field is missing from
+        # every stored document and string filters on it match none of them.
+        added_exact = [
+            path
+            for path in desired["filterableAttributes"]
+            if path.startswith(f"{EXACT_FIELD}.") and path not in (live.get("filterableAttributes") or ())
+        ]
+        if added_exact and live_index is not None and self._document_count(self.index):
+            log.warning(
+                "Index %s gained %s; documents written before now lack them until a rebuild",
+                self.index,
+                ", ".join(added_exact),
+            )
         return ReconcileResult(index=self.index, version=self.schema.version, changed=changed)
 
     def begin_rebuild(self, target: RebuildTarget) -> None:
@@ -426,6 +443,14 @@ class MeilisearchAdapter(Adapter):
         if not isinstance(settings, Mapping):
             raise AdapterError("Meilisearch returned invalid index settings")
         return settings
+
+    def _document_count(self, uid: str) -> int:
+        """Return the number of documents stored in an index."""
+        stats = self._transport.request("GET", f"/indexes/{_quote(uid)}/stats")
+        count = stats.get("numberOfDocuments") if isinstance(stats, Mapping) else None
+        if not _is_nonnegative_int(count):
+            raise AdapterError("Meilisearch returned no numberOfDocuments")
+        return count
 
     def _max_total_hits(self, uid: str) -> int:
         """Return the live index's page cap, ``pagination.maxTotalHits``."""

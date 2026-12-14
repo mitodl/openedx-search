@@ -410,7 +410,11 @@ the SHA-256 digests of ``id`` and of each filterable string field, keyed by
 field path, and renders string filters against ``__exact.<field>``. The
 declared fields stay filterable for the facets and filters a browser sends
 itself. ``displayedAttributes`` lists only the declared top-level fields, so
-``__exact`` never appears in a result, a tenant-token search included.
+``__exact`` never appears in a hit. The digest paths are filterable, so a
+search that asks for them as facets gets digests back; those are digests of
+values the same credential can already read. Digests are written on upsert, so
+a string field that becomes filterable matches no stored document until the
+index is rebuilt, as on Typesense.
 
 ``mint_credential`` takes a ``CredentialScope`` of tenant filters and a
 positive ``expires_in`` lifetime as a ``timedelta``, defaulting to 30 minutes,
