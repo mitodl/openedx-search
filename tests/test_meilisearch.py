@@ -5,7 +5,7 @@ import hashlib
 import hmac
 import json
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 import pytest
 from django.test import override_settings
@@ -869,48 +869,39 @@ def test_search_rejects_an_invalid_response(response):
         _adapter(transport=transport).search(SearchQuery())
 
 
-def test_mint_credential_matches_the_meilisearch_reference(monkeypatch):
+def test_mint_credential_matches_the_meilisearch_reference():
     """The token is byte-identical to the official client's output."""
-    monkeypatch.setattr(
-        "openedx_search.meilisearch._now",
-        lambda: datetime(2026, 12, 31, tzinfo=UTC),
-    )
     transport = FakeTransport([_key_page()])
     scope = CredentialScope(filters=(FilterGroup((FilterTerm("org", ("openedx",)),)),))
+    expires_at = datetime(2027, 1, 1, tzinfo=UTC)
 
-    credential = _tenant_adapter(transport).mint_credential(scope, timedelta(days=1))
+    credential = _tenant_adapter(transport).mint_credential(scope, expires_at)
 
     assert credential == SearchCredential(
         url="https://search.example.com",
         index_name="studio_content",
         api_key=TENANT_TOKEN,
+        engine="meilisearch",
+        expires_at=expires_at,
     )
     assert transport.paths() == [("GET", "/keys?limit=1000")]
 
 
-def test_mint_credential_without_filters_allows_the_index(monkeypatch):
+def test_mint_credential_without_filters_allows_the_index():
     """An empty scope searches the whole index but no other index."""
-    monkeypatch.setattr(
-        "openedx_search.meilisearch._now",
-        lambda: datetime(2027, 1, 1, tzinfo=UTC),
-    )
     transport = FakeTransport([_key_page()])
 
-    credential = _tenant_adapter(transport).mint_credential(CredentialScope(), timedelta(hours=1))
+    credential = _tenant_adapter(transport).mint_credential(CredentialScope(), MOMENT)
 
     assert _decode_token(credential.api_key)["searchRules"] == {"studio_content": {}}
 
 
-def test_mint_credential_signs_with_the_search_key(monkeypatch):
+def test_mint_credential_signs_with_the_search_key():
     """search_api_key is the parent when configured and signs the token."""
-    monkeypatch.setattr(
-        "openedx_search.meilisearch._now",
-        lambda: datetime(2027, 1, 1, tzinfo=UTC),
-    )
     transport = FakeTransport([_key_page(key="search-key")])
     adapter = _tenant_adapter(transport, api_key="write-key", search_api_key="search-key")
 
-    credential = adapter.mint_credential(CredentialScope(), timedelta(hours=1))
+    credential = adapter.mint_credential(CredentialScope(), MOMENT)
 
     _verify_token(credential.api_key, "search-key")
     assert _decode_token(credential.api_key)["apiKeyUid"] == TENANT_UID
@@ -921,7 +912,7 @@ def test_mint_credential_requires_a_listed_key():
     transport = FakeTransport([{"results": [], "offset": 0, "limit": 1000, "total": 0}])
 
     with pytest.raises(AdapterError, match="did not list"):
-        _tenant_adapter(transport).mint_credential(CredentialScope(), timedelta(hours=1))
+        _tenant_adapter(transport).mint_credential(CredentialScope(), MOMENT)
 
 
 def test_mint_credential_skips_other_keys():
@@ -938,20 +929,19 @@ def test_mint_credential_skips_other_keys():
         }
     ])
 
-    credential = _tenant_adapter(transport).mint_credential(CredentialScope(), timedelta(hours=1))
+    credential = _tenant_adapter(transport).mint_credential(CredentialScope(), MOMENT)
 
     assert _decode_token(credential.api_key)["apiKeyUid"] == TENANT_UID
 
 
-def test_mint_credential_expires_after_the_requested_lifetime():
-    """The token expiry is the current time plus the requested lifetime."""
+def test_mint_credential_expires_at_the_requested_time():
+    """The token embeds the requested expiry and the credential reports it."""
     transport = FakeTransport([_key_page()])
-    before = int(datetime.now(UTC).timestamp())
 
-    credential = _tenant_adapter(transport).mint_credential(CredentialScope(), timedelta(hours=1))
+    credential = _tenant_adapter(transport).mint_credential(CredentialScope(), MOMENT)
 
-    after = int(datetime.now(UTC).timestamp())
-    assert before + 3600 <= _decode_token(credential.api_key)["exp"] <= after + 3600
+    assert _decode_token(credential.api_key)["exp"] == MOMENT_SECONDS
+    assert credential.expires_at == MOMENT
 
 
 def test_mint_credential_requires_a_search_key():
@@ -959,7 +949,7 @@ def test_mint_credential_requires_a_search_key():
     transport = FakeTransport([_key_page(actions=("documents.add",))])
 
     with pytest.raises(AdapterError, match="allow search"):
-        _tenant_adapter(transport).mint_credential(CredentialScope(), timedelta(hours=1))
+        _tenant_adapter(transport).mint_credential(CredentialScope(), MOMENT)
 
 
 def test_mint_credential_rejects_an_invalid_key_list():
@@ -967,7 +957,7 @@ def test_mint_credential_rejects_an_invalid_key_list():
     transport = FakeTransport([{}])
 
     with pytest.raises(AdapterError, match="invalid key list"):
-        _tenant_adapter(transport).mint_credential(CredentialScope(), timedelta(hours=1))
+        _tenant_adapter(transport).mint_credential(CredentialScope(), MOMENT)
 
 
 def test_mint_credential_requires_a_valid_key_uid():
@@ -975,7 +965,7 @@ def test_mint_credential_requires_a_valid_key_uid():
     transport = FakeTransport([_key_page(uid="")])
 
     with pytest.raises(AdapterError, match="invalid key uid"):
-        _tenant_adapter(transport).mint_credential(CredentialScope(), timedelta(hours=1))
+        _tenant_adapter(transport).mint_credential(CredentialScope(), MOMENT)
 
 
 def test_reconcile_propagates_a_transport_failure():
