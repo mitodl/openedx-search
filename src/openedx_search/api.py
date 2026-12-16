@@ -14,7 +14,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from django.core.cache.backends.base import BaseCache
@@ -22,6 +22,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from .adapters import (
     Adapter,
+    AdapterError,
     CredentialScope,
     DocumentBatch,
     DriftStatus,
@@ -608,15 +609,17 @@ def mint_credential(
 
     ``scope`` is a :class:`CredentialScope` carrying the tenant filters.
     ``expires_in`` is the positive lifetime of the credential; it defaults to
-    :data:`DEFAULT_CREDENTIAL_LIFETIME`, a 30 minute window. The adapter
-    converts it to the engine's absolute expiry (Typesense's Unix timestamp,
-    Meilisearch's expiry date). The credential is derived locally; no request is
-    proxied through Django.
+    ``DEFAULT_CREDENTIAL_LIFETIME``, a 30 minute window. The library computes
+    the absolute expiry once, at whole-second precision, and passes it to the
+    adapter, so the returned ``expires_at`` is the expiry embedded in the key.
+    The API fails if the adapter returns a different expiry.
+    The credential is derived locally; no request is proxied through Django.
 
-    Returns a :class:`SearchCredential` with the public engine URL, the physical
-    index name and the scoped key. The URL can differ from the backend's
-    connection URL, and the physical index name is not derivable, so the browser
-    needs all three rather than a bare key.
+    Returns a :class:`SearchCredential` with the engine, the public engine URL,
+    the index name, the scoped key and its absolute expiry. The URL can
+    differ from the backend's connection URL, the index name is not
+    derivable, and the engine chooses the browser client, so the browser needs
+    all of them rather than a bare key.
     """
     if not isinstance(scope, CredentialScope):
         raise TypeError("scope must be a CredentialScope")
@@ -625,4 +628,8 @@ def mint_credential(
     if expires_in <= timedelta(0):
         raise ValueError("expires_in must be positive")
     registration = get_registration(use_case)
-    return get_adapter(registration).mint_credential(scope, expires_in)
+    expires_at = (datetime.now(UTC) + expires_in).replace(microsecond=0)
+    credential = get_adapter(registration).mint_credential(scope, expires_at)
+    if credential.expires_at != expires_at:
+        raise AdapterError("adapter returned a credential with a different expiry")
+    return credential

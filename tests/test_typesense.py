@@ -1086,12 +1086,9 @@ def test_search_rejects_an_invalid_response(response):
         _adapter(transport=FakeTransport([response])).search(SearchQuery())
 
 
-def test_mint_credential_matches_the_typesense_reference(monkeypatch):
+def test_mint_credential_matches_the_typesense_reference():
     """The scoped key is byte-identical to the official client's output."""
-    monkeypatch.setattr(
-        "openedx_search.typesense._now",
-        lambda: datetime(2027, 1, 1, tzinfo=UTC),
-    )
+    expires_at = datetime(2027, 1, 2, tzinfo=UTC)
     transport = FakeTransport()
     scope = CredentialScope(filters=(FilterGroup((FilterTerm("org", ("openedx",)), FilterTerm("access_id", (7,)))),))
     adapter = _adapter(
@@ -1100,44 +1097,45 @@ def test_mint_credential_matches_the_typesense_reference(monkeypatch):
         public_url="https://search.example.com",
     )
 
-    credential = adapter.mint_credential(scope, timedelta(days=1))
+    credential = adapter.mint_credential(scope, expires_at)
 
     assert credential == SearchCredential(
         url="https://search.example.com",
         index_name="studio_content",
         api_key=SCOPED_KEY,
+        engine="typesense",
+        expires_at=expires_at,
     )
     assert not transport.requests
 
 
-def test_mint_credential_always_binds_the_index(monkeypatch):
+def test_mint_credential_always_binds_the_index():
     """An empty scope still filters on the index tag; the connection URL is the fallback."""
-    monkeypatch.setattr("openedx_search.typesense._now", lambda: MOMENT)
     adapter = _adapter(_registration(Field("title", FieldType.STRING)), search_api_key=SEARCH_KEY)
 
-    credential = adapter.mint_credential(CredentialScope(), timedelta(seconds=60))
+    credential = adapter.mint_credential(CredentialScope(), MOMENT)
 
     assert _embedded(credential.api_key) == {
-        "expires_at": MOMENT_SECONDS + 60,
+        "expires_at": MOMENT_SECONDS,
         "filter_by": f"{INDEX_FIELD}:=[`{sha('small')}`]",
     }
     assert credential.url == "http://engine:8108"
 
 
-def test_mint_credential_expires_after_the_requested_lifetime():
-    """The embedded expiry is the current time plus ``expires_in``."""
-    before = int(datetime.now(UTC).timestamp())
+def test_mint_credential_expires_at_the_requested_time():
+    """The key embeds the requested expiry and the credential reports it."""
     adapter = _adapter(_registration(Field("title", FieldType.STRING)), search_api_key=SEARCH_KEY)
 
-    credential = adapter.mint_credential(CredentialScope(), timedelta(hours=1))
+    credential = adapter.mint_credential(CredentialScope(), MOMENT + timedelta(hours=1))
 
-    assert before + 3600 <= _embedded(credential.api_key)["expires_at"] <= before + 3601
+    assert _embedded(credential.api_key)["expires_at"] == MOMENT_SECONDS + 3600
+    assert credential.expires_at == MOMENT + timedelta(hours=1)
 
 
 def test_mint_credential_requires_a_search_key():
     """Typesense refuses a scoped key derived from the write key."""
     with pytest.raises(AdapterError, match="search_api_key"):
-        _adapter().mint_credential(CredentialScope(), timedelta(minutes=5))
+        _adapter().mint_credential(CredentialScope(), MOMENT)
 
 
 def test_register_resolves_the_adapter():

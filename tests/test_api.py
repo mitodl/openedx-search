@@ -2,19 +2,19 @@
 
 import logging
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 from django.test import override_settings
 
 from openedx_search.adapters import (
+    AdapterError,
     CredentialScope,
     DriftStatus,
     FilterGroup,
     FilterTerm,
     RebuildTarget,
-    SearchCredential,
     SearchQuery,
     SearchResult,
     UnsupportedSchema,
@@ -52,29 +52,75 @@ def batch_source(*batches, unit="simple"):
     return lambda: [SourceBatch(unit, batch) for batch in batches]
 
 
+MOMENT = datetime(2026, 12, 31, 12, tzinfo=UTC)
+
+
 def pending_upsert(fake_adapter, task_id=1):
     """Make the fake return an incomplete receipt so the window checks it."""
     fake_adapter.upsert = lambda documents, target=None: WriteReceipt(task_id=task_id)
 
 
 def test_mint_credential_delegates(fake_adapter: FakeAdapter) -> None:
-    """The scope and lifetime reach the adapter and its credential is returned."""
+    """The absolute expiry reaches the adapter and its credential is returned."""
+    scope = CredentialScope(filters=(FilterGroup((FilterTerm("org", ("openedx",)),)),))
+    before = datetime.now(UTC).replace(microsecond=0)
+
+    credential = mint_credential("simple", scope, timedelta(hours=1))
+
+    after = datetime.now(UTC)
+    assert credential.url == "http://fake"
+    assert credential.index_name == "simple_index"
+    assert credential.api_key == "key"
+    assert credential.engine == "fake"
+    assert fake_adapter.calls[-1] == ("mint_credential", scope, credential.expires_at)
+    assert before + timedelta(hours=1) <= credential.expires_at <= after + timedelta(hours=1)
+
+
+def test_mint_credential_rejects_a_mismatched_expiry(fake_adapter: FakeAdapter, monkeypatch) -> None:
+    """An adapter that returns a different expiry would mislead the browser."""
+    scope = CredentialScope(filters=(FilterGroup((FilterTerm("org", ("openedx",)),)),))
+    original = fake_adapter.mint_credential
+
+    def mismatched(scope, expires_at):
+        credential = original(scope, expires_at)
+        return replace(credential, expires_at=expires_at + timedelta(seconds=1))
+
+    monkeypatch.setattr(fake_adapter, "mint_credential", mismatched)
+
+    with pytest.raises(AdapterError, match="different expiry"):
+        mint_credential("simple", scope, timedelta(hours=1))
+
+
+@pytest.mark.usefixtures("fake_adapter")
+def test_mint_credential_truncates_the_expiry_to_whole_seconds(monkeypatch) -> None:
+    """The returned expiry is the whole-second value the engine embeds."""
+    frozen = MOMENT.replace(microsecond=789000)
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return frozen if tz is None else frozen.astimezone(tz)
+
+    monkeypatch.setattr("openedx_search.api.datetime", FrozenDatetime)
     scope = CredentialScope(filters=(FilterGroup((FilterTerm("org", ("openedx",)),)),))
 
     credential = mint_credential("simple", scope, timedelta(hours=1))
 
-    assert credential == SearchCredential(url="http://fake", index_name="simple_index", api_key="key")
-    assert fake_adapter.calls[-1] == ("mint_credential", scope, timedelta(hours=1))
+    assert credential.expires_at == MOMENT + timedelta(hours=1)
+    assert credential.expires_at.microsecond == 0
 
 
 def test_mint_credential_default_lifetime(fake_adapter: FakeAdapter) -> None:
     """The lifetime defaults to a 30 minute window."""
     scope = CredentialScope(filters=(FilterGroup((FilterTerm("org", ("openedx",)),)),))
+    before = datetime.now(UTC).replace(microsecond=0)
 
     mint_credential("simple", scope)
 
-    assert DEFAULT_CREDENTIAL_LIFETIME == timedelta(minutes=30)
-    assert fake_adapter.calls[-1] == ("mint_credential", scope, timedelta(minutes=30))
+    after = datetime.now(UTC)
+    _, recorded_scope, expires_at = fake_adapter.calls[-1]
+    assert recorded_scope == scope
+    assert before + DEFAULT_CREDENTIAL_LIFETIME <= expires_at <= after + DEFAULT_CREDENTIAL_LIFETIME
 
 
 @pytest.mark.parametrize(
