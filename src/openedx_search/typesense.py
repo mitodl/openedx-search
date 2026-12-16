@@ -57,7 +57,7 @@ import logging
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -435,7 +435,7 @@ class TypesenseAdapter(Adapter):
     def mint_credential(
         self,
         scope: CredentialScope,
-        expires_in: timedelta,
+        expires_at: datetime,
     ) -> SearchCredential:
         """
         Derive a scoped search key for the live alias.
@@ -455,7 +455,7 @@ class TypesenseAdapter(Adapter):
         if scope.filters:
             filter_by = f"{filter_by} && {self.render_filter(scope.filters)}"
         parameters: dict[str, Any] = {
-            "expires_at": int((_now() + expires_in).timestamp()),
+            "expires_at": int(expires_at.timestamp()),
             **self.search_parameters(),
             "filter_by": filter_by,
         }
@@ -466,6 +466,8 @@ class TypesenseAdapter(Adapter):
             url=self.backend.public_url or self.backend.url,
             index_name=self.index,
             api_key=_scoped_key(parent_key, parameters),
+            engine=self.backend.engine,
+            expires_at=expires_at,
         )
 
     @property
@@ -792,11 +794,6 @@ def _prepare(value: Any, path: str, datetimes: frozenset[str], exact: frozenset[
             return int(value.timestamp())
         return int(value)
     return value
-
-
-def _now() -> datetime:
-    """Return the current time in UTC."""
-    return datetime.now(UTC)
 
 
 def _scoped_key(parent_key: str, parameters: Mapping[str, Any]) -> str:
