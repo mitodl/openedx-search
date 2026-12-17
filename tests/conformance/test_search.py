@@ -33,21 +33,31 @@ def test_empty_text_matches_every_document(catalog):
     assert ids(catalog) == {"a", "b", "c", "d"}
 
 
-def test_string_filter_is_exact(catalog):
-    """A string term matches the exact value only: case and punctuation are significant."""
+def test_string_filter_compares_the_whole_value(engine, catalog):
+    """Punctuation is significant on both engines; case is significant on Typesense only."""
     assert ids(catalog, any_of("org", "a-b")) == {"a"}
-    assert ids(catalog, any_of("org", "ab")) == set()
     assert ids(catalog, any_of("org", "AB")) == {"b"}
+    assert ids(catalog, any_of("org", "a")) == set()
+    assert ids(catalog, any_of("org", "ab")) == ({"b"} if engine.name == "meilisearch" else set())
 
 
-def test_id_filter_is_exact(use_case):
-    """Ids differing only in case are different documents to an id filter and to a delete."""
+def test_accents_are_significant_in_a_string_filter(use_case):
+    """An accented value and its plain spelling are different values."""
+    api.reconcile(use_case)
+    write(use_case, [doc("accented", org="é"), doc("plain", org="e")])
+
+    assert ids(use_case, any_of("org", "e")) == {"plain"}
+    assert ids(use_case, any_of("org", "é")) == {"accented"}
+
+
+def test_ids_differing_only_in_case(engine, use_case):
+    """Meilisearch finds both with an id filter; a delete by primary key removes one on both engines."""
     api.reconcile(use_case)
     write(use_case, [doc("case"), doc("CASE")])
 
-    assert ids(use_case, any_of("id", "case")) == {"case"}
+    assert ids(use_case, any_of("id", "case")) == ({"case", "CASE"} if engine.name == "meilisearch" else {"case"})
 
-    wait_for(use_case, api.delete(use_case, filter=(any_of("id", "CASE"),)))
+    wait_for(use_case, api.delete(use_case, "CASE"))
     assert ids(use_case) == {"case"}
 
 
@@ -74,9 +84,9 @@ def test_text_and_filters_combine(catalog):
 
 
 def test_equality_is_one_value_membership(catalog):
-    """EQ matches exactly like a one-value IN list, on every field type."""
+    """EQ matches what a one-value IN list matches, on every field type."""
     assert ids(catalog, compare("org", EQ, "AB")) == {"b"}
-    assert ids(catalog, compare("org", EQ, "ab")) == set()
+    assert ids(catalog, compare("org", EQ, "ab")) == ids(catalog, any_of("org", "ab"))
     assert ids(catalog, compare("id", EQ, "c")) == {"c"}
     assert ids(catalog, compare("level", EQ, 1)) == {"a", "d"}
     assert ids(catalog, compare("published", EQ, False)) == {"b"}

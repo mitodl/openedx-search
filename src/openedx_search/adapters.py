@@ -95,11 +95,11 @@ class FilterOperator(StrEnum):
     """
     How a term compares its field to its values.
 
-    ``IN`` matches any listed value, and ``EQ`` matches one value; both are
-    exact membership, and adapters render each in their own syntax. The four
-    comparisons take exactly one value and match documents whose field is
-    ordered against it, for example ``start_date <= <mint time>`` for a
-    release-date cutoff.
+    ``IN`` matches any listed value, and ``EQ`` matches one value; both compare
+    the whole value, and adapters render each in their own syntax. Meilisearch
+    ignores case when it compares strings. The four comparisons take exactly one
+    value and match documents whose field is ordered against it, for example
+    ``start_date <= <mint time>`` for a release-date cutoff.
     """
 
     IN = "in"

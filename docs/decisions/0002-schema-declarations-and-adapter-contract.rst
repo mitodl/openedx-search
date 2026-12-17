@@ -176,14 +176,12 @@ absent.
 
 The second is ``Adapter.validate_schema()``, which covers what the first cannot:
 capabilities the neutral model allows but this particular adapter cannot
-represent. Every adapter implements it. It is the hook for an adapter with a
-narrower feature set, which raises ``UnsupportedSchema`` naming the parts it
-cannot represent. Meilisearch uses it only to reserve the top-level
-``__exact`` name of its hidden filter object. Typesense uses it for two limits:
-it ranks ``query_by_weights`` into 16 levels, so a 17th searchable field would
-lose its declared order, and its adapter reserves the names of the hidden
-filter fields. Both hidden filter fields are described with filters in
-"Consumers use a small API".
+represent. Every adapter implements it. It is a no-op for Meilisearch, and the
+hook for an adapter with a narrower feature set, which raises
+``UnsupportedSchema`` naming the parts it cannot represent. Typesense uses it for
+two limits: it ranks ``query_by_weights`` into 16 levels, so a 17th searchable
+field would lose its declared order, and its adapter reserves the names of the
+hidden filter fields described with filters in "Consumers use a small API".
 
 ``register_use_case()`` does not call ``validate_schema()``; it validates the
 registration object and its index ownership only, so the registry never reads
@@ -375,7 +373,8 @@ adapter rejects a page its engine cannot return in full. Whether ``total`` in
 hits per page, and its ``found`` count is exact unless the search was cut off by
 ``search_cutoff_ms``.
 
-Filters are exact matches. ``FilterExpression`` is a sequence of
+Filters match whole values, and Meilisearch ignores case in string values, as
+described below. ``FilterExpression`` is a sequence of
 ``FilterGroup`` values combined with AND, and each group holds ``FilterTerm``
 values combined with OR. Studio's tenant filter is one group with ``org IN
 [...]`` and ``access_id IN [...]``: the fields are alternatives, not
@@ -392,7 +391,9 @@ with its own engine syntax. ``FilterTerm`` carries a ``FilterOperator``:
 ADR 0003's ``start_date`` cutoff needs. Adapters render each operator in their
 own syntax, and refuse an ordered comparison on ``id`` or on a field that is not
 numeric or a datetime: Meilisearch compares a number with a string or boolean
-field as text (``org < 7`` matches ``10``). Groups combine with AND and the terms inside a group with OR.
+field as text (``org < 7`` matches ``10``). Both adapters also refuse a
+non-string value on a string field. Groups combine with AND and the terms inside
+a group with OR.
 Negation and field-to-field comparisons are out of scope until a consumer needs
 one; adding one extends ``FilterTerm`` rather than the expression shape.
 
@@ -400,22 +401,28 @@ Typesense's ``:=`` does not compare strings exactly: it compares tokenized
 values, so case, punctuation and accents are ignored (``ab`` matches ``a-b``
 and ``AB``). Its adapter writes a hidden ``<field>__exact`` companion holding
 the SHA-256 digest of each value of a filterable string field, and renders
-string filters against the digests. ``id`` is compared exactly and is filtered
-directly. The Typesense adapter refuses a filter on a field that is neither
+string filters against the digests. Digests are written on upsert, so a string
+field that becomes filterable matches no stored document until the index is
+rebuilt. ``id`` is compared exactly and is filtered directly. The Typesense adapter refuses a filter on a field that is neither
 ``id`` nor declared ``filterable``, which Meilisearch rejects at the engine.
 
 Meilisearch compares filter strings case-insensitively, ``id`` included
 (``org IN ["ab"]`` matches ``AB``); accents, whitespace and punctuation stay
-significant. Its adapter writes a hidden top-level ``__exact`` object holding
-the SHA-256 digests of ``id`` and of each filterable string field, keyed by
-field path, and renders string filters against ``__exact.<field>``. The
-declared fields stay filterable for the facets and filters a browser sends
-itself. ``displayedAttributes`` lists only the declared top-level fields, so
-``__exact`` never appears in a hit. The digest paths are filterable, so a
-search that asks for them as facets gets digests back; those are digests of
-values the same credential can already read. Digests are written on upsert, so
-a string field that becomes filterable matches no stored document until the
-index is rebuilt, as on Typesense.
+significant. The two engines differ here, and the adapter leaves it that way:
+
+* Studio's ``org IN [...]`` tenant filter already runs on Meilisearch with this
+  comparison. ``Organization.short_name`` is unique, and MySQL's default
+  collations ignore case, so two orgs there cannot differ only by case. On a
+  database that compares case-sensitively they can, and a credential scoped to
+  one would also read the other.
+* Block ids can differ only by case. A filter delete on
+  ``breadcrumbs.usage_key`` for ``Week1`` also removes the documents under
+  ``week1`` until they are indexed again. A delete by primary key is exact on
+  both engines.
+
+Matching case would take digests of ``id`` and of every filterable string value
+on every document, as on Typesense. A consumer that needs case to be significant
+on Meilisearch must store a value that encodes it.
 
 ``mint_credential`` takes a ``CredentialScope`` of tenant filters and an
 absolute ``expires_at`` as a timezone-aware ``datetime``, and returns a

@@ -4,7 +4,6 @@ import base64
 import hashlib
 import hmac
 import json
-import logging
 from datetime import UTC, datetime
 
 import pytest
@@ -20,7 +19,6 @@ from openedx_search.adapters import (
     SearchCredential,
     SearchQuery,
     SearchResult,
-    UnsupportedSchema,
     WriteFailed,
     WriteReceipt,
     get_adapter,
@@ -39,10 +37,8 @@ TENANT_UID = "00000000-0000-4000-8000-000000000000"
 TENANT_TOKEN = (
     "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9"
     ".eyJhcGlLZXlVaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDAiLCJzZWFyY2hSdWxlcyI6"
-    "eyJzdHVkaW9fY29udGVudCI6eyJmaWx0ZXIiOiIoX19leGFjdC5vcmcgSU4gW1wiYjhjY2JlNDU2NmM2Y2RhY2Qy"
-    "MWRlYzY5YzJmMDMyNzYzMjE4NWVlN2VmMTEzOTc5MDgxOTcyYTAzM2ExN2M4ZlwiXSkifX0sImV4cCI6MTc5ODc2"
-    "MTYwMH0"
-    ".Pw17NRhaVejECJscn6d6VH0wTnP0fNDpSAuPtwK1_6Y"
+    "eyJzdHVkaW9fY29udGVudCI6eyJmaWx0ZXIiOiIob3JnIElOIFtcIm9wZW5lZHhcIl0pIn19LCJleHAiOjE3OTg3NjE2MDB9"
+    ".tlqBwpZqVc4MbxgZuulCkLPOyJO_OdTQLahR7Swqy8g"
 )
 
 
@@ -102,16 +98,6 @@ class FakeTransport:
         return [(method, path) for method, path, _ in self.requests]
 
 
-def _digest(value):
-    """Return the digest the adapter filters a string value on."""
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
-def _exact(paths):
-    """Build the hidden digest object for a mapping of field paths to values."""
-    return {"__exact": {path: [_digest(value) for value in values] for path, values in paths.items()}}
-
-
 def _adapter(registration=STUDIO_COURSE, transport=None):
     """Build an adapter that talks to the given fake transport."""
     backend = BackendConfig(
@@ -165,24 +151,9 @@ def _tenant_adapter(transport, *, api_key=TENANT_KEY, search_api_key=None):
 
 
 def test_settings_render_the_schema():
-    """Displayed fields, searchable order, filterable paths, sortable fields and ranking rules."""
+    """Searchable order, filterable paths, sortable fields and ranking rules."""
     settings = _adapter().settings()
 
-    assert settings["displayedAttributes"] == [
-        "id",
-        "usage_key",
-        "block_id",
-        "block_type",
-        "display_name",
-        "description",
-        "modified",
-        "context_key",
-        "org",
-        "access_id",
-        "breadcrumbs",
-        "tags",
-        "content",
-    ]
     assert settings["searchableAttributes"] == [
         "display_name",
         "block_id",
@@ -211,19 +182,6 @@ def test_settings_render_the_schema():
         "tags.level2",
         "tags.level3",
         "content.problem_types",
-        "__exact.id",
-        "__exact.usage_key",
-        "__exact.block_id",
-        "__exact.block_type",
-        "__exact.context_key",
-        "__exact.org",
-        "__exact.breadcrumbs.usage_key",
-        "__exact.tags.taxonomy",
-        "__exact.tags.level0",
-        "__exact.tags.level1",
-        "__exact.tags.level2",
-        "__exact.tags.level3",
-        "__exact.content.problem_types",
     ]
     assert settings["sortableAttributes"] == ["display_name", "modified"]
     assert settings["rankingRules"] == list(MEILISEARCH_RANKING_RULES)
@@ -245,7 +203,7 @@ def test_searchable_fields_without_an_order_come_last():
     settings = _adapter(registration).settings()
 
     assert settings["searchableAttributes"] == ["ranked", "unsorted"]
-    assert settings["filterableAttributes"] == ["id", "__exact.id"]
+    assert settings["filterableAttributes"] == ["id"]
 
 
 def test_reconcile_creates_and_configures_a_missing_index():
@@ -307,46 +265,6 @@ def test_reconcile_patches_only_the_settings_that_drifted():
     )
 
 
-def _without_exact_org(settings):
-    """Return the settings as they were before ``org`` became filterable."""
-    return {
-        **settings,
-        "filterableAttributes": [path for path in settings["filterableAttributes"] if path != "__exact.org"],
-    }
-
-
-def test_reconcile_warns_that_stored_documents_lack_new_digests(caplog):
-    """Digests are written on upsert, so the documents already stored lack a newly filterable field's digest."""
-    live = _without_exact_org(_adapter().settings())
-    transport = FakeTransport([{}, live, {"taskUid": 3}, {"numberOfDocuments": 2}])
-
-    with caplog.at_level(logging.WARNING, logger="openedx_search.meilisearch"):
-        _adapter(transport=transport).reconcile()
-
-    assert transport.paths()[-1] == ("GET", "/indexes/studio_content/stats")
-    assert "gained __exact.org" in caplog.text
-
-
-def test_reconcile_adds_digests_quietly_to_an_empty_index(caplog):
-    """Nothing needs rewriting when the index holds no documents."""
-    live = _without_exact_org(_adapter().settings())
-    transport = FakeTransport([{}, live, {"taskUid": 3}, {"numberOfDocuments": 0}])
-
-    with caplog.at_level(logging.WARNING, logger="openedx_search.meilisearch"):
-        _adapter(transport=transport).reconcile()
-
-    assert not caplog.text
-
-
-def test_reconcile_rejects_invalid_index_stats():
-    """A stats response without a document count is an adapter error."""
-    live = _without_exact_org(_adapter().settings())
-    transport = FakeTransport([{}, live, {"taskUid": 3}, {}])
-
-    with pytest.raises(AdapterError, match="numberOfDocuments"):
-        _adapter(transport=transport).reconcile()
-
-
 def test_reconcile_fails_when_the_engine_rejects_the_task():
     """A failed lifecycle task is an adapter error, not a silent success."""
     transport = FakeTransport([TransportError("missing", status=404), {"taskUid": 1}])
@@ -367,7 +285,7 @@ def test_upsert_returns_the_task_receipt():
         (
             "POST",
             "/indexes/studio_content/documents",
-            [{"id": "doc", "usage_key": "x", **_exact({"id": ["doc"], "usage_key": ["x"]})}],
+            [{"id": "doc", "usage_key": "x"}],
         ),
     ]
 
@@ -378,7 +296,7 @@ def test_upsert_renders_datetimes_as_posix_seconds():
 
     _adapter(transport=transport).upsert([{"id": "doc", "modified": MOMENT}])
 
-    assert transport.requests[0][2] == [{"id": "doc", "modified": MOMENT_SECONDS, **_exact({"id": ["doc"]})}]
+    assert transport.requests[0][2] == [{"id": "doc", "modified": MOMENT_SECONDS}]
 
 
 def test_upsert_can_target_a_rebuild():
@@ -420,7 +338,7 @@ def test_delete_by_filter_renders_the_expression():
         (
             "POST",
             "/indexes/studio_content/documents/delete",
-            {"filter": f'(__exact.org IN ["{_digest("openedx")}"] OR access_id IN [1])'},
+            {"filter": '(org IN ["openedx"] OR access_id IN [1])'},
         ),
     ]
 
@@ -437,17 +355,17 @@ def test_render_filter_keeps_group_and_term_precedence():
         FilterGroup((FilterTerm("org", ("a", "b")),)),
         FilterGroup((
             FilterTerm("published", (True,)),
-            FilterTerm("modified", (MOMENT,)),
+            FilterTerm("start_date", (MOMENT,)),
         )),
     )
 
-    assert _adapter().render_filter(expression) == (
-        f'(__exact.org IN ["{_digest("a")}", "{_digest("b")}"]) AND (published IN [true] OR modified IN [1767225600])'
+    assert _adapter(FILTERABLE).render_filter(expression) == (
+        '(org IN ["a", "b"]) AND (published IN [true] OR start_date IN [1767225600])'
     )
 
 
 def test_render_filter_renders_ordered_comparisons():
-    """Ordered terms keep their operator; EQ is one-value membership, on the digest for a string field."""
+    """Ordered terms keep their operator; EQ renders as an equality."""
     expression = (
         FilterGroup((
             FilterTerm("start_date", (MOMENT,), FilterOperator.LE),
@@ -459,8 +377,7 @@ def test_render_filter_renders_ordered_comparisons():
     )
 
     assert _adapter(FILTERABLE).render_filter(expression) == (
-        "(start_date <= 1767225600 OR score > 10 OR published = true"
-        f' OR __exact.org IN ["{_digest("a")}"] OR __exact.id IN ["{_digest("x")}"])'
+        '(start_date <= 1767225600 OR score > 10 OR published = true OR org = "a" OR id = "x")'
     )
 
 
@@ -479,50 +396,13 @@ def test_render_filter_refuses_an_ordered_comparison_on_an_unordered_field(term,
         _adapter(FILTERABLE).render_filter((FilterGroup((term,)),))
 
 
-def test_render_filter_refuses_a_non_string_value_on_a_string_field():
-    """A digest stands in for a string, so another value type cannot match it."""
-    expression = (FilterGroup((FilterTerm("org", (1,)),)),)
+@pytest.mark.parametrize("field", ["org", "id"])
+def test_render_filter_refuses_a_non_string_value_on_a_string_field(field):
+    """Meilisearch would match the number 1 to the string "1", so the adapter refuses it."""
+    expression = (FilterGroup((FilterTerm(field, (1,)),)),)
 
     with pytest.raises(AdapterError, match="takes string filter values"):
-        _adapter().render_filter(expression)
-
-
-def test_upsert_digests_values_through_object_arrays():
-    """Every value of an exact path is digested, nested arrays included, and an absent field is skipped."""
-    transport = FakeTransport([{"taskUid": 1}])
-    document = {
-        "id": "doc",
-        "org": "MITx",
-        "breadcrumbs": [{"usage_key": "a"}, {"display_name": "no key"}, {"usage_key": "b"}],
-        "tags": {"level0": ["x", "y"]},
-    }
-
-    _adapter(transport=transport).upsert([document])
-
-    assert transport.requests[0][2] == [
-        {
-            **document,
-            **_exact({
-                "id": ["doc"],
-                "breadcrumbs.usage_key": ["a", "b"],
-                "org": ["MITx"],
-                "tags.level0": ["x", "y"],
-            }),
-        }
-    ]
-
-
-def test_validate_schema_reserves_the_digest_object():
-    """A declared field named like the hidden digest object would collide with it."""
-    schema = IndexSchema(
-        name="reserved",
-        fields=(Field("id", FieldType.STRING, required=True), Field("__exact", FieldType.OBJECT)),
-    )
-    registration = UseCaseRegistration(use_case="reserved", index="reserved", schema=schema)
-
-    with pytest.raises(UnsupportedSchema, match="__exact"):
-        _adapter(registration).validate_schema()
-    _adapter().validate_schema()
+        _adapter(FILTERABLE).render_filter(expression)
 
 
 def test_check_write_reports_an_unfinished_task():
@@ -791,10 +671,7 @@ def test_search_sends_the_text_page_and_filters():
                 "offset": 20,
                 "limit": 10,
                 "q": "display name",
-                "filter": (
-                    f'(__exact.id IN ["{_digest("doc-1")}", "{_digest("doc-2")}"]) '
-                    f'AND (__exact.block_type IN ["{_digest("video")}"])'
-                ),
+                "filter": '(id IN ["doc-1", "doc-2"]) AND (block_type IN ["video"])',
             },
         ),
     ]
@@ -1070,7 +947,7 @@ def test_upsert_renders_datetimes_inside_lists():
 
     _adapter(transport=transport).upsert([{"id": "doc", "tags": ["a", MOMENT]}])
 
-    assert transport.requests[0][2] == [{"id": "doc", "tags": ["a", MOMENT_SECONDS], **_exact({"id": ["doc"]})}]
+    assert transport.requests[0][2] == [{"id": "doc", "tags": ["a", MOMENT_SECONDS]}]
 
 
 def test_register_resolves_the_adapter():

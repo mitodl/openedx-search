@@ -12,14 +12,9 @@ task id as a ``WriteReceipt``; ``check_write`` performs one poll and never
 sleeps.
 
 Meilisearch compares filter strings case-insensitively (``org IN ["ab"]``
-matches ``AB``), and that includes ``id``. Each document therefore carries a
-hidden ``__exact`` object holding the SHA-256 of every value of ``id`` and of
-each filterable string field, keyed by the field path, and string filters are
-rendered against the digests. A hex digest is already lower case, so folding
-cannot make two digests equal. ``displayedAttributes`` lists only the declared
-top-level fields, which keeps ``__exact`` out of every hit, including a search
-with a tenant token. A facet request on a digest path returns digests, but only
-of values that search can already read.
+matches ``AB``), and that includes ``id``. ADR 0002 accepts that difference from
+Typesense, so a delete that must tell ``Week1`` from ``week1`` goes by primary
+key, which the engine compares exactly.
 """
 
 from __future__ import annotations
@@ -28,7 +23,6 @@ import base64
 import hashlib
 import hmac
 import json
-import logging
 import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -52,7 +46,6 @@ from .adapters import (
     SearchCredential,
     SearchQuery,
     SearchResult,
-    UnsupportedSchema,
     WriteFailed,
     WriteReceipt,
     register_adapter,
@@ -63,7 +56,6 @@ from .schema import FieldType, Searchable
 from .transport import HTTPTransport, TransportError
 
 __all__ = [
-    "EXACT_FIELD",
     "MEILISEARCH_RANKING_RULES",
     "MeilisearchAdapter",
     "register",
@@ -73,10 +65,6 @@ __all__ = [
 # when the query carries no `sort` parameter. The remaining rules are the
 # engine defaults, pinned so a deployment's own ranking changes are reverted.
 MEILISEARCH_RANKING_RULES = ("sort", "words", "typo", "proximity", "attribute", "exactness")
-
-EXACT_FIELD = "__exact"
-
-log = logging.getLogger(__name__)
 
 TASK_TIMEOUT = 30.0
 TASK_POLL_INTERVAL = 0.1
@@ -102,19 +90,14 @@ class MeilisearchAdapter(Adapter):
         )
 
     def validate_schema(self) -> None:
-        """Reject a top-level field that collides with the hidden digest object."""
-        if any(field.name.split(".", 1)[0] == EXACT_FIELD for field in self.schema.fields):
-            raise UnsupportedSchema(f"meilisearch cannot represent: reserved field name {EXACT_FIELD}")
+        """Meilisearch represents every schema the neutral model allows."""
 
     def settings(self) -> dict[str, Any]:
         """
         Render the declared schema as Meilisearch index settings.
 
         The primary key is always filterable so ``id`` filters behave the same
-        on both engines, where Typesense filters any declared field. The
-        ``__exact`` digest paths of ``id`` and the filterable string fields
-        follow. The library filters on the digests; the declared fields stay
-        filterable for the facets and filters a browser sends itself.
+        on both engines, where Typesense filters any declared field.
         """
         searchable = sorted(
             (
@@ -131,16 +114,10 @@ class MeilisearchAdapter(Adapter):
             key=lambda entry: (entry[0] is None, entry[0] or 0, entry[1]),
         )
         filterable = ["id"] + [field.name for field in self.schema.fields if field.capabilities.filterable]
-        exact = [
-            f"{EXACT_FIELD}.{field.name}"
-            for field in self.schema.fields
-            if field.name == "id" or field.name in self._exact_fields()
-        ]
         sortable = [field.name for field in self.schema.fields if field.capabilities.sortable]
         return {
-            "displayedAttributes": [field.name for field in self.schema.fields if "." not in field.name],
             "searchableAttributes": [entry[2] for entry in searchable],
-            "filterableAttributes": list(dict.fromkeys(filterable)) + exact,
+            "filterableAttributes": list(dict.fromkeys(filterable)),
             "sortableAttributes": sortable,
             "rankingRules": list(MEILISEARCH_RANKING_RULES),
         }
@@ -160,19 +137,6 @@ class MeilisearchAdapter(Adapter):
         if differences:
             self._update_settings(self.index, differences)
             changed = True
-        # Digests are written by upsert, so a newly exact field is missing from
-        # every stored document and string filters on it match none of them.
-        added_exact = [
-            path
-            for path in desired["filterableAttributes"]
-            if path.startswith(f"{EXACT_FIELD}.") and path not in (live.get("filterableAttributes") or ())
-        ]
-        if added_exact and live_index is not None and self._document_count(self.index):
-            log.warning(
-                "Index %s gained %s; documents written before now lack them until a rebuild",
-                self.index,
-                ", ".join(added_exact),
-            )
         return ReconcileResult(index=self.index, version=self.schema.version, changed=changed)
 
     def begin_rebuild(self, target: RebuildTarget) -> None:
@@ -195,7 +159,7 @@ class MeilisearchAdapter(Adapter):
     def upsert(self, documents: DocumentBatch, target: RebuildTarget | None = None) -> WriteReceipt:
         """Submit the batch to the live index or to a rebuild target."""
         uid = self._uid(target)
-        payload = [self._serialize(document) for document in documents]
+        payload = [_jsonable(document) for document in documents]
         response = self._transport.request(
             "POST",
             f"/indexes/{_quote(uid)}/documents",
@@ -349,8 +313,7 @@ class MeilisearchAdapter(Adapter):
         """
         Render the abstract filter expression in Meilisearch syntax.
 
-        Groups are ANDed and the terms inside a group are ORed. ``id`` and
-        filterable string fields are matched on their digests.
+        Groups are ANDed and the terms inside a group are ORed.
         """
         groups = []
         for group in expression:
@@ -360,28 +323,24 @@ class MeilisearchAdapter(Adapter):
 
     def _render_term(self, term: FilterTerm) -> str:
         """
-        Render one term on a digest path or on the field itself.
+        Render one term.
 
-        ``EQ`` is ``IN`` with one value, so on ``id`` and string fields it
-        matches the digests. Meilisearch compares a number with a string or
-        boolean field as text (``org < 7`` matches ``10``), so an ordered
-        comparison on any field that is not numeric or a datetime is refused
-        here rather than left for the engine.
+        Meilisearch compares a number with a string or boolean field as text
+        (``org < 7`` matches ``10`` and ``org IN [1]`` matches ``"1"``), so
+        an ordered comparison on any field that is not numeric or a datetime,
+        and a non-string value on a string field, are refused here rather than
+        left for the engine.
         """
         if term.operator not in MEMBERSHIP_OPERATORS:
             if term.field == "id" or self._field_type(term.field) not in ORDERED_FIELD_TYPES:
                 raise AdapterError(f"field {term.field!r} cannot be compared with {term.operator.value}")
             return f"{term.field} {term.operator.value} {_literal(term.values[0])}"
-        if term.field != "id" and term.field not in self._exact_fields():
-            if term.operator is FilterOperator.EQ:
-                return f"{term.field} = {_literal(term.values[0])}"
-            return f"{term.field} IN [{', '.join(_literal(value) for value in term.values)}]"
-        digests = []
-        for value in term.values:
-            if not isinstance(value, str):
-                raise AdapterError(f"field {term.field!r} takes string filter values")
-            digests.append(json.dumps(_digest(value)))
-        return f"{EXACT_FIELD}.{term.field} IN [{', '.join(digests)}]"
+        takes_strings = term.field == "id" or self._field_type(term.field) is FieldType.STRING
+        if takes_strings and not all(isinstance(value, str) for value in term.values):
+            raise AdapterError(f"field {term.field!r} takes string filter values")
+        if term.operator is FilterOperator.EQ:
+            return f"{term.field} = {_literal(term.values[0])}"
+        return f"{term.field} IN [{', '.join(_literal(value) for value in term.values)}]"
 
     def _field_type(self, name: str) -> FieldType:
         """Return the declared type of a filter field."""
@@ -389,23 +348,6 @@ class MeilisearchAdapter(Adapter):
             return self.schema.field(name).type
         except KeyError:
             raise AdapterError(f"field {name!r} is not declared") from None
-
-    def _exact_fields(self) -> frozenset[str]:
-        """Return the filterable string fields matched on digests, besides ``id``."""
-        return frozenset(
-            field.name
-            for field in self.schema.fields
-            if field.type is FieldType.STRING and field.capabilities.filterable and field.name != "id"
-        )
-
-    def _serialize(self, document: Mapping[str, Any]) -> dict[str, Any]:
-        """Render datetimes as POSIX seconds and add the digests of the exact fields."""
-        exact = {}
-        for name in ("id", *sorted(self._exact_fields())):
-            values = _values_at(document, name.split("."))
-            if values:
-                exact[name] = [_digest(value) for value in values]
-        return {**_jsonable(document), EXACT_FIELD: exact}
 
     def _uid(self, target: RebuildTarget | None) -> str:
         """Return the index a write goes to."""
@@ -445,14 +387,6 @@ class MeilisearchAdapter(Adapter):
         if not isinstance(settings, Mapping):
             raise AdapterError("Meilisearch returned invalid index settings")
         return settings
-
-    def _document_count(self, uid: str) -> int:
-        """Return the number of documents stored in an index."""
-        stats = self._transport.request("GET", f"/indexes/{_quote(uid)}/stats")
-        count = stats.get("numberOfDocuments") if isinstance(stats, Mapping) else None
-        if not _is_nonnegative_int(count):
-            raise AdapterError("Meilisearch returned no numberOfDocuments")
-        return count
 
     def _max_total_hits(self, uid: str) -> int:
         """Return the live index's page cap, ``pagination.maxTotalHits``."""
@@ -629,22 +563,6 @@ def _literal(value: FilterValue) -> str:
     if isinstance(value, datetime):
         return str(int(value.timestamp()))
     return json.dumps(value)
-
-
-def _digest(value: str) -> str:
-    """Return the SHA-256 hex digest that stands in for a string in a filter."""
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-
-def _values_at(value: Any, path: Sequence[str]) -> list[Any]:
-    """Collect the values at a field path, descending through object arrays."""
-    if isinstance(value, (list, tuple)):
-        return [found for item in value for found in _values_at(item, path)]
-    if not path:
-        return [value]
-    if not isinstance(value, Mapping) or path[0] not in value:
-        return []
-    return _values_at(value[path[0]], path[1:])
 
 
 def _jsonable(value: Any) -> Any:

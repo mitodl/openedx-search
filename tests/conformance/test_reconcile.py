@@ -49,8 +49,8 @@ def test_reconcile_applies_a_new_filterable_field_in_place(make_use_case):
     assert ids(use_case, any_of("org", "mit")) == {"mit"}
 
 
-def test_a_new_filterable_field_reaches_stored_documents_after_a_rebuild(make_use_case, caplog):
-    """Reconcile warns that stored documents lack the new filter data, and a rebuild fills it in."""
+def test_a_new_filterable_field_reaches_stored_documents(engine, make_use_case, caplog):
+    """Meilisearch filters stored documents at once; Typesense warns that they need a rebuild."""
     unfilterable = replace(
         CONFORMANCE_SCHEMA,
         fields=tuple(Field("org") if field.name == "org" else field for field in CONFORMANCE_SCHEMA.fields),
@@ -63,7 +63,11 @@ def test_a_new_filterable_field_reaches_stored_documents_after_a_rebuild(make_us
     register_use_case(UseCaseRegistration(use_case, use_case, CONFORMANCE_SCHEMA), replace=True)
     with caplog.at_level(logging.WARNING, logger="openedx_search"):
         api.reconcile(use_case)
-    assert "documents written before now lack them until a rebuild" in caplog.text
+    if engine.name == "meilisearch":
+        assert not caplog.text
+        assert ids(use_case, any_of("org", "mit")) == {"mit"}
+    else:
+        assert "documents written before now lack them until a rebuild" in caplog.text
 
     api.rebuild(use_case, lambda: iter([api.SourceBatch(unit="all", documents=stored)]))
     assert ids(use_case, any_of("org", "mit")) == {"mit"}
